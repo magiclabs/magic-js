@@ -4,6 +4,12 @@ title = "MagicJs Gitleaks Configuration"
 # Extend the default gitleaks configuration
 useDefault = true
 
+[[rules]]
+id = "magic-secret-key"
+description = "Magic secret key"
+regex = '''(?i)\b(sk_v2_[0-9a-f]{64})\b'''
+keywords = ["sk_v2_"]
+
 # Global allowlist to exclude specific exact strings from secret detection
 # These stopwords match against the extracted secret value itself
 [[allowlists]]
