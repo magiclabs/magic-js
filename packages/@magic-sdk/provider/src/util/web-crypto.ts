@@ -4,7 +4,12 @@ import { uuid } from './uuid';
 export const STORE_KEY_PRIVATE_KEY = 'STORE_KEY_PRIVATE_KEY';
 export const STORE_KEY_PUBLIC_JWK = 'STORE_KEY_PUBLIC_JWK';
 const ALGO_NAME = 'ECDSA';
-const ALGO_CURVE = 'P-256';
+const ALGO_CURVE = 'P-384';
+
+const DPOP_ALGORITHMS = {
+  'P-256': { alg: 'ES256', hash: 'SHA-256' },
+  'P-384': { alg: 'ES384', hash: 'SHA-384' },
+} as const;
 
 const EC_GEN_PARAMS: EcKeyGenParams = {
   name: ALGO_NAME,
@@ -21,6 +26,13 @@ export function isWebCryptoSupported() {
 export function clearKeys() {
   removeItem(STORE_KEY_PUBLIC_JWK);
   removeItem(STORE_KEY_PRIVATE_KEY);
+}
+
+function getDpopAlgorithm(jwk: JsonWebKey) {
+  if (jwk.kty !== 'EC' || (jwk.crv !== 'P-256' && jwk.crv !== 'P-384')) {
+    throw new Error('Unsupported DPoP key curve');
+  }
+  return DPOP_ALGORITHMS[jwk.crv];
 }
 
 export async function createJwt() {
@@ -45,9 +57,10 @@ export async function createJwt() {
     jti: uuid(),
   };
 
+  const algorithm = getDpopAlgorithm(publicJwk);
   const headers = {
     typ: 'dpop+jwt',
-    alg: 'ES256',
+    alg: algorithm.alg,
     jwk: publicJwk,
   };
 
@@ -57,7 +70,7 @@ export async function createJwt() {
   };
 
   const data = strToUint8(`${jws.protected}.${jws.claims}`);
-  const sigType = { name: ALGO_NAME, hash: { name: 'SHA-256' } };
+  const sigType = { name: ALGO_NAME, hash: { name: algorithm.hash } };
 
   const sig = uint8ToUrlBase64(new Uint8Array(await subtle.sign(sigType, privateJwk, data)));
   return `${jws.protected}.${jws.claims}.${sig}`;
