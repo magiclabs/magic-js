@@ -1,0 +1,19 @@
+name: Build SDK workspaces
+description: Reuse unchanged packages from a master build and emit a complete set of dist folders.
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: cache
+      with:
+        path: ${{ runner.temp }}/sdk-dist
+        key: sdk-dist-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+        restore-keys: |
+          sdk-dist-v1-${{ runner.os }}-${{ runner.arch }}-
+    - shell: bash
+      run: node "$GITHUB_ACTION_PATH/build.mjs"
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.cache.outputs.cache-hit != 'true'
+      with:
+        path: ${{ runner.temp }}/sdk-dist
+        key: ${{ steps.cache.outputs.cache-primary-key }}
