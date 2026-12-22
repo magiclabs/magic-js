@@ -55,25 +55,3 @@ export async function promptForPackage(options: { allowAll?: boolean } = {}) {
 
   return pkg;
 }
-
-// Watch the selected workspaces and their transitive dependencies once each.
-export async function getWatchWorkspaces(selection: string) {
-  const all = await getAllWorkspaces();
-  const names = selection.split(',');
-  const selected = all.filter(ws => names.includes('*') || names.includes(ws.name));
-  if (!selected.length) throw new Error(`No workspace matching ${selection}`);
-
-  const byLocation = new Map(all.map(ws => [ws.location, ws]));
-  const watched = new Set(selected);
-  const dependencies = new Set<string>();
-  // Set iteration includes workspaces added while visiting their dependents.
-  for (const ws of watched) {
-    for (const location of ws.workspaceDependencies) {
-      const dependency = byLocation.get(location);
-      if (!dependency) throw new Error(`Unknown workspace dependency: ${location}`);
-      dependencies.add(dependency.name);
-      watched.add(dependency);
-    }
-  }
-  return { dependencies: [...dependencies], workspaces: [...watched] };
-}
