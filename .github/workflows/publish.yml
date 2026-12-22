@@ -1,76 +1,48 @@
 name: Publish
 on:
   push:
-    branches:
-      - 'master'
+    branches: [master]
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    name: Build
-    permissions:
-      contents: read
-      pull-requests: read
-    if: "!contains(github.event.head_commit.message, 'skip-release')"
-    outputs:
-      bump: ${{ steps.version-check.outputs.bump }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          fetch-tags: true
-
-      - name: Setup node
-        uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: 'yarn'
-
-      - name: Install dependencies
-        run: |
-          yarn -v
-          yarn install --immutable
-
-      - name: Apply semver updates (if any)
-        id: version-check
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          bump=$(yarn auto version)
-          if [[ -n "$bump" ]]; then
-            yarn lerna version "$bump" --no-git-tag-version --no-push --yes
-            echo "bump=$bump" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Build
-        run: yarn build
-
-      - name: Upload Build Results
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-output
-          path: |
-            packages/@magic-ext/*/dist
-            packages/@magic-sdk/*/dist
-            packages/*/dist
-          overwrite: true
-
   publish:
+    if: "!contains(github.event.head_commit.message, 'skip-release')"
     runs-on: ubuntu-latest
-    name: Publish
+    concurrency: sdk-production-release
+    environment: production
     permissions:
       contents: write
       pull-requests: write
       issues: write
       id-token: write
-    needs: build
-    if: needs.build.outputs.bump != ''
-    concurrency: sdk-production-release
-    environment: production
     steps:
-      # Install a dedicated App on magic-js with Contents and Pull requests write.
-      # Its PRs trigger required CI without a branch protection exception.
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+          cache: yarn
+      - run: yarn install --immutable
+
+      - name: Prepare versions and build once
+        id: prepare
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          bump=$(yarn auto version)
+          if [[ -z "$bump" ]]; then exit 0; fi
+          git config user.name 'Magic Labs'
+          git config user.email 'team@magic.link'
+          yarn auto changelog --message 'Update changelogs [skip-release]'
+          yarn lerna version "$bump" --no-push --no-commit-hooks --yes --message 'Sync SDK versions [skip-release]'
+          test -n "$(git tag --points-at HEAD)"
+          yarn build
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
       - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        if: steps.prepare.outputs.ready
         id: app
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
@@ -79,58 +51,54 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      - uses: actions/checkout@v6
-        with:
-          token: ${{ steps.app.outputs.token }}
-          fetch-depth: 0
-          fetch-tags: true
-
-      - name: Setup node
-        uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          registry-url: https://registry.npmjs.org
-          cache: 'yarn'
-
-      - name: Install dependencies
-        run: |
-          yarn -v
-          yarn install --immutable
-
-      - name: Download Build Results
-        uses: actions/download-artifact@v4
-        with:
-          name: build-output
-          path: packages
-
-      - name: Prepare release and open draft PR
-        id: release
+      - name: Open version PR before publishing
+        if: steps.prepare.outputs.ready
+        id: pr
         env:
-          BUMP: ${{ needs.build.outputs.bump }}
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash scripts/bin/release-pr.sh
+        run: |
+          gh auth setup-git
+          if [[ "$(git ls-remote origin refs/heads/master | cut -f1)" != "$GITHUB_SHA" ]]; then
+            echo "::error::master has advanced. Use the latest Publish run."
+            exit 1
+          fi
+          # A pending release owns this branch until GitHub deletes it on merge.
+          # Never force-push over a previous release.
+          branch=release/sdk-versions
+          git push origin "HEAD:refs/heads/$branch"
+          url=$(gh pr create --base master --head "$branch" --draft \
+            --title 'Sync SDK versions [skip-release]' \
+            --body "Versions and changelogs for $GITHUB_SHA. Keep [skip-release] in the merge title.")
+          echo "url=$url" >> "$GITHUB_OUTPUT"
 
       - name: Publish packages
-        run: yarn lerna publish from-package --yes --no-verify-access
+        if: steps.pr.outputs.url
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_CONFIG_PROVENANCE: true
+        run: yarn lerna publish from-package --yes --no-verify-access
 
-      - name: Publish tags and GitHub releases
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          refs=()
-          while read -r tag; do
-            refs+=("refs/tags/$tag")
-          done < <(git tag --points-at HEAD)
-          test "${#refs[@]}" -gt 0
-          git push --atomic origin "${refs[@]}"
-          yarn auto release
-
-      - name: Request review
+      - name: Publish tags and release notes, then request review
+        if: steps.pr.outputs.url
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          PR_URL: ${{ steps.release.outputs.url }}
-        run: gh pr ready "$PR_URL"
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_URL: ${{ steps.pr.outputs.url }}
+        run: |
+          git push --atomic --follow-tags origin HEAD:refs/heads/release/sdk-versions
+          GH_TOKEN="$GITHUB_TOKEN" yarn auto release
+          gh pr ready "$PR_URL"
+
+  # Package tags are on the release branch. A squash merge needs its own
+  # baseline for Lerna's next change detection. This job never publishes.
+  sync:
+    if: startsWith(github.event.head_commit.message, 'Sync SDK versions [skip-release]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          tag="sdk-sync-$GITHUB_SHA"
+          git -c user.name='Magic Labs' -c user.email=team@magic.link tag -a "$tag" -m 'SDK versions merged'
+          git push origin "refs/tags/$tag"

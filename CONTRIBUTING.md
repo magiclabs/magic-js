@@ -59,7 +59,9 @@ To ensure ESLint is able to properly lint source files in your VS Code developme
 
 ## Cutting a release
 
-We use [`auto`](https://github.com/intuit/auto) as our continuous delivery tool. Cutting a release is just a matter of merging to `master`. For pre-releases, you can create a `next` branch as the base for your experimental/W.I.P. feature. Please familiarize yourself with the [documentation for `auto`](https://intuit.github.io/auto/docs) if you are in a position to cut a release.
+After a labeled PR merges to `master`, the Publish workflow uses Auto to read the semver label and Lerna to update the packages. It builds once and opens a draft PR from `release/sdk-versions` before publishing to npm. The production environment needs `NPM_TOKEN`, a `RELEASE_APP_CLIENT_ID` variable and a `RELEASE_APP_PRIVATE_KEY` secret for a GitHub App with Contents and Pull requests write access to this repository.
+
+Once the workflow marks the PR ready, review and merge it with the title `Sync SDK versions [skip-release]`. This records the squash commit as the baseline for the next release without publishing again. Merge it before the next SDK change. If publishing fails, check npm and the draft PR before retrying. The workflow will not overwrite a pending release.
 
 ---
 
