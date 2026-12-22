@@ -1,4 +1,6 @@
-#!/usr/bin/env ts-node-script
+#!/usr/bin/env -S node --import tsx
+import path from 'node:path';
+import { rm } from 'node:fs/promises';
 import pLimit from 'p-limit';
 import isCI from 'is-ci';
 import execa from 'execa';
@@ -20,7 +22,7 @@ function getAliasesFromPkgJson(pkgJson: any): Record<string, string> {
   return pkgJson.esbuildAliases || {};
 }
 
-async function cjs(watch?: boolean) {
+async function cjs(watch?: AbortSignal) {
   const pkgJson = require(`${process.cwd()}/package.json`);
   await build({
     watch,
@@ -33,32 +35,30 @@ async function cjs(watch?: boolean) {
   });
 }
 
-async function esm(watch?: boolean) {
+async function esm(watch?: AbortSignal) {
   const pkgJson = require(`${process.cwd()}/package.json`);
-  await Promise.all([
-    build({
-      watch,
-      format: 'esm',
-      target: pkgJson.target,
-      output: pkgJson.module,
-      externals: getExternalsFromPkgJson(pkgJson),
-      aliases: getAliasesFromPkgJson(pkgJson),
-      sourcemap: true,
-    }),
+  const entry = pkgJson.exports?.import ?? pkgJson.exports?.['.']?.import;
+  const output = pkgJson.module ?? entry;
+  const options = {
+    watch,
+    format: 'esm' as const,
+    target: pkgJson.target,
+    externals: getExternalsFromPkgJson(pkgJson),
+    aliases: getAliasesFromPkgJson(pkgJson),
+    sourcemap: true,
+  };
 
-    build({
-      watch,
-      format: 'esm',
-      target: pkgJson.target,
-      output: pkgJson?.exports?.import ?? pkgJson?.exports?.['.']?.import,
-      externals: getExternalsFromPkgJson(pkgJson),
-      aliases: getAliasesFromPkgJson(pkgJson),
-      sourcemap: true,
-    }),
-  ]);
+  if (!entry || path.resolve(entry) === path.resolve(output)) {
+    await build({ ...options, output });
+  } else if (path.dirname(path.resolve(entry)) === path.dirname(path.resolve(output))) {
+    await build({ ...options, output, siblingOutput: entry });
+  } else {
+    // Different directories require different relative source paths.
+    await Promise.all([build({ ...options, output }), build({ ...options, output: entry })]);
+  }
 }
 
-async function cdn(watch?: boolean) {
+async function cdn(watch?: AbortSignal) {
   const pkgJson = require(`${process.cwd()}/package.json`);
 
   if (pkgJson.cdnGlobalName) {
@@ -83,7 +83,7 @@ async function cdn(watch?: boolean) {
   }
 }
 
-async function reactNativeBareHybridExtension(watch?: boolean) {
+async function reactNativeBareHybridExtension(watch?: AbortSignal) {
   const pkgJson = require(`${process.cwd()}/package.json`);
 
   await build({
@@ -97,7 +97,7 @@ async function reactNativeBareHybridExtension(watch?: boolean) {
   });
 }
 
-async function reactNativeExpoHybridExtension(watch?: boolean) {
+async function reactNativeExpoHybridExtension(watch?: AbortSignal) {
   const pkgJson = require(`${process.cwd()}/package.json`);
 
   await build({
@@ -114,6 +114,11 @@ async function reactNativeExpoHybridExtension(watch?: boolean) {
 async function main() {
   const pkgJson = require(`${process.cwd()}/package.json`);
 
+  // Clean only the workspace that is actually being rebuilt, never a cached dependency.
+  if (!process.env.DEV_SERVER) {
+    await Promise.all(['dist', 'node_modules/.temp'].map(dir => rm(dir, { recursive: true, force: true })));
+  }
+
   // If package has useCustomBuild: true, run its own build script instead
   if (pkgJson.useCustomBuild && pkgJson.scripts?.build) {
     console.log(`Using custom build for ${pkgJson.name}`);
@@ -123,34 +128,23 @@ async function main() {
 
   await createTemporaryTSConfigFile();
 
+  const builders = [cjs, esm, cdn, reactNativeBareHybridExtension, reactNativeExpoHybridExtension, emitTypes];
   if (process.env.DEV_SERVER) {
-    const builders = [
-      cjs(true),
-      esm(true),
-      cdn(true),
-      reactNativeBareHybridExtension(true),
-      reactNativeExpoHybridExtension(true),
-      emitTypes(true),
-    ];
-    await Promise.all(builders).catch(e => {
-      console.log(e);
-      throw e;
-    });
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    process.on('SIGINT', stop);
+    process.on('SIGTERM', stop);
+    try {
+      await Promise.all(builders.map(builder => builder(controller.signal)));
+    } finally {
+      process.off('SIGINT', stop);
+      process.off('SIGTERM', stop);
+      stop();
+    }
   } else {
-    // We need to limit concurrency in CI to avoid ENOMEM errors.
+    // Limit concurrency in CI to avoid ENOMEM errors.
     const limit = pLimit(isCI ? 2 : 4);
-    const builders = [
-      limit(cjs),
-      limit(esm),
-      limit(cdn),
-      limit(reactNativeBareHybridExtension),
-      limit(reactNativeExpoHybridExtension),
-      limit(emitTypes),
-    ];
-    await Promise.all(builders).catch(e => {
-      console.log(e);
-      throw e;
-    });
+    await Promise.all(builders.map(builder => limit(builder)));
   }
 }
 

@@ -1,4 +1,5 @@
-import { build as esbuild, Platform, Plugin, Format } from 'esbuild';
+import { once } from 'node:events';
+import { build as esbuild, context, type BuildOptions, type Platform, type Plugin, type Format } from 'esbuild';
 import path from 'path';
 import fse from 'fs-extra';
 import gzipSize from 'gzip-size';
@@ -10,7 +11,8 @@ import { environment } from './environment';
 import { existsAsync } from './exists-async';
 
 interface ESBuildOptions {
-  watch?: boolean;
+  watch?: AbortSignal;
+  siblingOutput?: string;
   target?: Platform;
   format?: Format;
   output?: string;
@@ -22,50 +24,77 @@ interface ESBuildOptions {
 }
 
 export async function build(options: ESBuildOptions) {
-  if (options.output) {
-    try {
-      await esbuild({
-        bundle: true,
-        minify: true,
-        legalComments: 'none',
-        // Use 'neutral' for ESM to avoid CJS require shim issues
-        platform: options.format === 'esm' ? 'neutral' : (options.target ?? 'browser'),
-        format: options.format ?? 'cjs',
-        globalName: options.format === 'iife' ? options.name : undefined,
-        entryPoints: [await getEntrypoint(options.format)],
-        sourcemap: options.sourcemap,
-        outfile: options.output,
-        tsconfig: 'node_modules/.temp/tsconfig.build.json',
-        external: options.externals,
-        loader: { '.ts': 'ts', '.tsx': 'tsx' },
-        // Prefer ESM versions of dependencies to avoid CJS require() issues
-        mainFields: ['module', 'main'],
-        define: Object.fromEntries(
-          Object.entries(environment).map(([key, value]) => [`process.env.${key}`, JSON.stringify(value)]),
-        ),
-        plugins: [
-          ...globalsPlugin(options.globals || {}),
-          ...aliasPlugin(options.aliases || {}),
-          ...externalEsmPlugin(options.externals || [], options.format),
-        ],
+  if (!options.output) return;
+  const config: BuildOptions = {
+    bundle: true,
+    minify: true,
+    legalComments: 'none',
+    // Use 'neutral' for ESM to avoid CJS require shim issues
+    platform: options.format === 'esm' ? 'neutral' : (options.target ?? 'browser'),
+    format: options.format ?? 'cjs',
+    globalName: options.format === 'iife' ? options.name : undefined,
+    entryPoints: [await getEntrypoint(options.format)],
+    sourcemap: options.sourcemap,
+    outfile: options.output,
+    tsconfig: 'node_modules/.temp/tsconfig.build.json',
+    external: options.externals,
+    loader: { '.ts': 'ts', '.tsx': 'tsx' },
+    // Prefer ESM versions of dependencies to avoid CJS require() issues
+    mainFields: ['module', 'main'],
+    define: Object.fromEntries(
+      Object.entries(environment).map(([key, value]) => [`process.env.${key}`, JSON.stringify(value)]),
+    ),
+    plugins: [
+      ...globalsPlugin(options.globals || {}),
+      ...aliasPlugin(options.aliases || {}),
+      ...externalEsmPlugin(options.externals || [], options.format),
+      ...(options.siblingOutput ? [siblingOutputPlugin(options.output, options.siblingOutput)] : []),
+    ],
 
-        // We need this footer because: https://github.com/evanw/esbuild/issues/1182
-        footer:
-          options.format === 'iife'
-            ? {
-                // This snippet replaces `window.{name}` with
-                // `window.{name}.default`, with any additional named exports
-                // assigned. Finally, it removes `window.{name}.default`.
-                js: `if (${options.name} && ${options.name}.default != null) { ${options.name} = Object.assign(${options.name}.default, ${options.name}); delete ${options.name}.default; }`,
-              }
-            : undefined,
-      });
-      await printOutputSizeInfo(options);
-    } catch (e) {
-      console.error(e);
-      throw e;
-    }
+    // We need this footer because: https://github.com/evanw/esbuild/issues/1182
+    footer:
+      options.format === 'iife'
+        ? {
+            // This snippet replaces `window.{name}` with
+            // `window.{name}.default`, with any additional named exports
+            // assigned. Finally, it removes `window.{name}.default`.
+            js: `if (${options.name} && ${options.name}.default != null) { ${options.name} = Object.assign(${options.name}.default, ${options.name}); delete ${options.name}.default; }`,
+          }
+        : undefined,
+  };
+
+  if (!options.watch) {
+    await esbuild(config);
+    await printOutputSizeInfo(options);
+    return;
   }
+
+  const ctx = await context(config);
+  try {
+    await ctx.watch();
+    if (!options.watch.aborted) await once(options.watch, 'abort');
+  } finally {
+    await ctx.dispose();
+  }
+}
+
+// The two ESM filenames share one compilation. Both maps resolve sources
+// relative to the same directory. Repeat the copy on every successful rebuild.
+function siblingOutputPlugin(output: string, sibling: string): Plugin {
+  return {
+    name: 'esm-sibling-output',
+    setup(builder) {
+      builder.onEnd(async result => {
+        if (result.errors.length) return;
+        const code = await fse.readFile(output, 'utf8');
+        const link = '//# sourceMappingURL=';
+        const start = code.lastIndexOf(link);
+        if (start < 0) throw new Error(`Missing source map link in ${output}`);
+        await fse.copyFile(output + '.map', sibling + '.map');
+        await fse.writeFile(sibling, `${code.slice(0, start)}${link}${path.basename(sibling)}.map\n`);
+      });
+    },
+  };
 }
 
 /**
@@ -84,11 +113,19 @@ async function printOutputSizeInfo(options: ESBuildOptions) {
 /**
  * Emits TypeScript typings for the current package.
  */
-export async function emitTypes(watch?: boolean) {
-  if (watch) {
-    await execa('tsc', ['-w', '-p', 'node_modules/.temp/tsconfig.build.json']);
-  } else {
-    await execa('tsc', ['-p', 'node_modules/.temp/tsconfig.build.json']);
+export async function emitTypes(watch?: AbortSignal) {
+  if (watch?.aborted) return;
+  const args = ['-p', 'node_modules/.temp/tsconfig.build.json'];
+  if (watch) args.push('--watch', '--preserveWatchOutput');
+  const compiler = execa('tsc', args, { stdio: 'inherit' });
+  const stop = () => compiler.kill();
+  watch?.addEventListener('abort', stop, { once: true });
+  try {
+    await compiler;
+  } catch (error) {
+    if (!watch?.aborted) throw error;
+  } finally {
+    watch?.removeEventListener('abort', stop);
   }
 }
 
