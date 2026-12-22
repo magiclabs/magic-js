@@ -31,3 +31,5 @@
 # ENV
 .env
 
+# Nx task artifacts and workspace state
+/.nx/

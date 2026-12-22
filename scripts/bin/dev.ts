@@ -1,51 +1,40 @@
-#!/usr/bin/env ts-node-script
-
 import execa from 'execa';
-import chalk from 'chalk';
-import { runAsyncProcess } from '../utils/run-async-process';
-import { handleError } from '../utils/handle-script-error';
-import { printSeparator } from '../utils/print-separator';
-import { getPackages, printPackages, promptForPackage } from '../utils/workspace-helpers';
+import { resolve } from 'node:path';
+import { buildWorkspaces } from '../utils/build-workspaces';
 import { printEnvironment } from '../utils/environment';
-
-async function buildDeps(PKG: string) {
-  printSeparator('Building Dependencies');
-
-  await execa('yarn', ['wsrun', '-r', '--stages', `${process.env.INIT_CWD}/scripts/bin/wsrun/build-package.ts`], {
-    stdio: 'inherit',
-    env: { PKG },
-  }).catch(handleError('Failed to build dependencies.'));
-}
-
-async function startDevServer(PKG: string) {
-  printSeparator(chalk`Starting Dev Server for {rgb(0,255,255) ${PKG}}`);
-
-  await execa('yarn', ['wsrun', '--serial', `${process.env.INIT_CWD}/scripts/bin/wsrun/build-package.ts`], {
-    stdio: 'inherit',
-    env: { PKG, DEV_SERVER: 'true' },
-  })
-    .then(() => console.log())
-    .catch(handleError('Failed to build dependencies.'));
-}
+import { handleError } from '../utils/handle-script-error';
+import { runAsyncProcess } from '../utils/run-async-process';
+import { getWatchWorkspaces, promptForPackage } from '../utils/workspace-helpers';
 
 async function main() {
-  const PKG = await promptForPackage({ allowAll: false });
-  const { packages, dependencies } = await getPackages(PKG);
+  const selection = await promptForPackage({ allowAll: false });
+  const { dependencies, workspaces } = await getWatchWorkspaces(selection);
+  printEnvironment();
+  if (dependencies.length) await buildWorkspaces(dependencies);
 
-  if (dependencies.length) {
-    console.log(`\nFound ${dependencies.length} dependencies to build:`);
-    printPackages(packages);
-
-    console.log(`\nBuilding with the following environment:`);
-    printEnvironment();
-
-    await buildDeps(dependencies.join(','));
-  } else {
-    console.log(`\nBuilding with the following environment:`);
-    printEnvironment();
+  const script = resolve('scripts/bin/wsrun/build-package.ts');
+  const watchers = workspaces.map(({ name, location }) => {
+    console.log(`Watching ${name}`);
+    return execa(process.execPath, ['--import', 'tsx', script], {
+      cwd: location,
+      stdio: 'inherit',
+      env: { DEV_SERVER: 'true' },
+    });
+  });
+  let stopping = false;
+  const stop = () => {
+    stopping = true;
+    watchers.forEach(child => child.kill());
+  };
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+  try {
+    await Promise.all(watchers);
+  } catch (error) {
+    if (!stopping) throw error;
+  } finally {
+    stop();
   }
-
-  await Promise.all([PKG, ...dependencies].map((pkg) => startDevServer(pkg)));
 }
 
-runAsyncProcess(main);
+runAsyncProcess(() => main().catch(handleError('Failed to watch SDK workspaces.')));

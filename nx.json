@@ -1,0 +1,28 @@
+{
+  "$schema": "./node_modules/nx/schemas/nx-schema.json",
+  "parallel": 2,
+  "plugins": ["./scripts/nx-build.cjs"],
+  "namedInputs": {
+    "sdk": [
+      "{projectRoot}/**/*",
+      "!{projectRoot}/dist/**/*",
+      "!{projectRoot}/test/**/*",
+      "!{projectRoot}/CHANGELOG.md",
+      "{workspaceRoot}/scripts/**/*",
+      "{workspaceRoot}/tsconfig.settings.json",
+      "{workspaceRoot}/package.json",
+      "{workspaceRoot}/yarn.lock",
+      "{workspaceRoot}/.yarnrc.yml",
+      "{workspaceRoot}/.yarn/patches/**/*",
+      { "runtime": "node -p process.version" }
+    ]
+  },
+  "targetDefaults": {
+    "sdk-build": {
+      "dependsOn": ["^sdk-build"],
+      "inputs": ["sdk", "^sdk"],
+      "outputs": ["{projectRoot}/dist"],
+      "cache": true
+    }
+  }
+}

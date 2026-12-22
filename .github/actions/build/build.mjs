@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { join, relative } from 'node:path';
 
 const run = (cmd, ...args) => execFileSync(cmd, args, { encoding: 'utf8' }).trim();
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -25,6 +25,7 @@ const shared = run(
   'yarn.lock',
   'tsconfig.settings.json',
   'lerna.json',
+  'nx.json',
 );
 const versions = ['magic-sdk', '@magic-sdk/react-native-bare', '@magic-sdk/react-native-expo'].map(
   name => JSON.parse(readFileSync(`packages/${name}/package.json`, 'utf8')).version,
@@ -76,11 +77,14 @@ for (const ws of workspaces) {
 
 console.log(`Building ${missing.length} of ${workspaces.length} packages`, missing);
 if (missing.length) {
-  // wsrun orders the selected workspaces. Their remaining dependencies are restored.
-  execFileSync('yarn', ['wsrun', '--serial', resolve('scripts/bin/wsrun/build-package.ts')], {
-    env: { ...process.env, PKG: missing.join(',') },
-    stdio: 'inherit',
-  });
+  // Restored dependencies are already available. Nx orders only the missing tasks.
+  execFileSync(
+    'yarn',
+    ['nx', 'run-many', '-t', 'sdk-build', `--projects=${missing.join(',')}`, '--excludeTaskDependencies'],
+    {
+      stdio: 'inherit',
+    },
+  );
 }
 
 if (process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF === 'refs/heads/master') {
