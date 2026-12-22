@@ -63,7 +63,23 @@ Every release-eligible merge to `master` starts a Publish run. Runs wait in the 
 
 Review the bookkeeping PR when it is ready and keep `Sync SDK versions [skip-release]` as its merge title. Merging it updates the versions and changelogs on `master` without publishing again. If a release fails, compare the draft PR, npm and GitHub releases before retrying.
 
-The workflow uses `NPM_TOKEN`, a `RELEASE_APP_CLIENT_ID` variable and a `RELEASE_APP_PRIVATE_KEY` secret for a GitHub App with Contents and Pull requests write access to this repository.
+The bookkeeping PR uses a GitHub App installed on this repository with Contents and Pull requests write access. Configure `RELEASE_APP_CLIENT_ID` as a variable and `RELEASE_APP_PRIVATE_KEY` as a secret in the production environment.
+
+### npm trusted publishing
+
+Lerna 10 requests a short-lived npm credential for each package using the GitHub Actions OIDC identity. The canary and production jobs use different [npm trusted publishers](https://docs.npmjs.com/trusted-publishers/). Configure each environment separately.
+
+| Workflow filename | GitHub environment | Trigger |
+| --- | --- | --- |
+| `publish.yml` | `production` | Release-eligible merge to master |
+| `canary.yml` | `canary` | Trusted pull request |
+
+1. Protect both environments with required reviewers. Restrict production to `master`. Review the exact PR revision before approving canary publication, since its code can publish packages.
+2. For every public workspace listed by `yarn lerna list`, register the GitHub Actions publisher for `magiclabs/magic-js` in npm using the filename and environment above. Allow direct publishing (`npm publish`) for each. Stage-only access would require manual npm approval for every publish.
+3. Set the environment variable `NPM_TRUSTED_PUBLISHING` to `true` in GitHub Actions after all packages are registered for that environment. This removes the long-lived token from that job. Verify a successful publish without it, starting with canary.
+4. After verifying both environments, retire the repository's access to the legacy `NPM_TOKEN` secret. For new packages, establish the initial npm release and configure both publishers before relying on CI.
+
+Until an environment switches over, its publish step still receives `NPM_TOKEN` as a fallback. npm [targets February 28, 2027](https://github.blog/changelog/2026-12-14-npm-ending-bypass-2fa-direct-publishing-feb-28-2027-whats-next-ga/) to end direct publishing with bypass-2FA tokens.
 
 ---
 

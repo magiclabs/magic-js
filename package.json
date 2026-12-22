@@ -85,7 +85,7 @@
   "author": "Magic Labs <team@magic.link>",
   "auto": {
     "plugins": [
-      "npm",
+      ["npm", { "setRcToken": false }],
       "released"
     ]
   },
