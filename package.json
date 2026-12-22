@@ -10,7 +10,9 @@
     "clean": "$INIT_CWD/scripts/bin/clean.ts",
     "lint": "$INIT_CWD/scripts/bin/lint.ts",
     "test": "$INIT_CWD/scripts/bin/test.ts",
-    "scaffold": "$INIT_CWD/scripts/bin/scaffold/run.tsx"
+    "scaffold": "$INIT_CWD/scripts/bin/scaffold/run.tsx",
+    "release:prepare": "node scripts/release/release.mjs prepare",
+    "test:release": "node --test scripts/release/*.test.mjs"
   },
   "devDependencies": {
     "@babel/core": "^7.26.10",
@@ -33,7 +35,6 @@
     "@types/whatwg-url": "^6.4.0",
     "@typescript-eslint/eslint-plugin": "^8.29.1",
     "@typescript-eslint/parser": "^8.29.1",
-    "auto": "^11.3.6",
     "babel-jest": "^29.7.0",
     "brotli-size": "^4.0.0",
     "chalk": "~4.1.2",
@@ -67,6 +68,7 @@
     "regenerator-runtime": "^0.14.1",
     "replace-in-file": "^6.1.0",
     "rimraf": "~3.0.2",
+    "semver": "^7.7.1",
     "ts-jest": "^29.3.0",
     "ts-node": "^10.9.2",
     "tsc-watch": "^4.2.9",
@@ -83,14 +85,5 @@
   },
   "repository": "magiclabs/magic-js",
   "author": "Magic Labs <team@magic.link>",
-  "auto": {
-    "plugins": [
-      "npm",
-      "released"
-    ]
-  },
-  "packageManager": "yarn@3.6.0",
-  "resolutions": {
-    "@auto-it/core@11.3.6": "patch:@auto-it/core@npm%3A11.3.6#./.yarn/patches/@auto-it-core-npm-11.3.6-910c2457d7.patch"
-  }
+  "packageManager": "yarn@3.6.0"
 }

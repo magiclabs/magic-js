@@ -4,58 +4,45 @@ on:
     branches:
       - 'master'
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
     name: Build
-    permissions:
-      contents: read
-      pull-requests: read
-    if: "!contains(github.event.head_commit.message, 'skip-release')"
     outputs:
-      version_bumped: ${{ steps.version-check.outputs.version_bumped }}
+      has_release: ${{ steps.plan.outputs.has_release }}
+      release_plan: ${{ steps.plan.outputs.release_plan }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
-          fetch-tags: true
+          persist-credentials: false
 
-      - name: Setup node
-        uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           cache: 'yarn'
 
       - name: Install dependencies
-        run: |
-          yarn -v
-          yarn install --immutable
+        run: yarn install --immutable
 
-      - name: Apply semver updates (if any)
-        id: version-check
+      - name: Check committed release versions
+        id: plan
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          AUTO_VERSION=$(yarn auto version)
-          EXIT_CODE=$?
-          if [[ $EXIT_CODE -eq 0 && -n "$AUTO_VERSION" ]]; then
-            echo "Auto Version: $AUTO_VERSION"
-            echo "version_bumped=true" >> $GITHUB_OUTPUT
-            if [[ $AUTO_VERSION ]]; then
-              yarn lerna version "$AUTO_VERSION" --no-git-tag-version --no-push --yes
-            fi
-          elif [[ $EXIT_CODE -eq 0 ]]; then
-            echo "No version bump needed, terminating workflow."
-            exit 0
-          else
-            echo "Unable to bump version successfully." && exit 1
-          fi
+          BASE_REF: ${{ github.event.before }}
+          ALLOW_PUBLISHED_RETRY: 'true'
+          ALLOW_NO_RELEASE: 'true'
+        run: node scripts/release/release.mjs plan
 
-      - name: Build
+      - name: Build committed versions
+        if: steps.plan.outputs.has_release == 'true'
         run: yarn build
 
       - name: Upload Build Results
-        uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.has_release == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: build-output
           path: |
@@ -68,39 +55,54 @@ jobs:
     runs-on: ubuntu-latest
     name: Publish
     permissions:
-      contents: write
-      pull-requests: write
-      issues: write
+      contents: write # Package tags and GitHub Releases; never a branch ref.
       id-token: write
     needs: build
-    if: needs.build.outputs.version_bumped == 'true'
+    if: needs.build.outputs.has_release == 'true'
     environment: production
+    concurrency:
+      group: publish-stable
+      cancel-in-progress: false
+    env:
+      RELEASE_PLAN: ${{ needs.build.outputs.release_plan }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          persist-credentials: false
           fetch-depth: 0
-          fetch-tags: true
 
-      - name: Setup node
-        uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           cache: 'yarn'
+          registry-url: 'https://registry.npmjs.org'
 
       - name: Install dependencies
-        run: |
-          yarn -v
-          yarn install --immutable
+        run: yarn install --immutable
 
       - name: Download Build Results
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: build-output
           path: packages
 
-      - name: Create Release
-        run: yarn auto shipit
+      - name: Verify release and retry state
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/release/release.mjs verify
+
+      - name: Publish committed package versions
+        run: yarn lerna publish from-package --yes --no-git-reset --git-head "$GITHUB_SHA"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_CONFIG_PROVENANCE: true
+
+      - name: Tag the published commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/release/release.mjs tag
+
+      - name: Create GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/release/release.mjs releases

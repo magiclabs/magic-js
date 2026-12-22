@@ -1,3 +1,35 @@
+# Web SDK 33.15.0
+
+- Web SDK DPoP proofs now use ES384 with P-384 keys, with migration from stored P-256 keys. See [#1144](https://github.com/magiclabs/magic-js/pull/1144).
+- Stable releases publish the versions committed in the feature PR after production approval. The workflow no longer pushes generated release commits to `master`.
+- Canary releases append a prerelease suffix to the committed versions before building, keeping package metadata, dependencies, and embedded SDK versions aligned without an extra semver bump.
+- Reconciled versions already published to npm, then prepared the next minor versions. Other public workspaces receive the coordinated version and dependency updates; this release does not add native ES384 signing.
+
+Released package versions:
+
+- `@magic-ext/bitcoin@29.6.0`
+- `@magic-ext/cosmos@28.14.0`
+- `@magic-ext/evm@1.13.0`
+- `@magic-ext/farcaster@5.14.0`
+- `@magic-ext/gdkms@16.14.0`
+- `@magic-ext/hedera@2.13.0`
+- `@magic-ext/oauth2@15.16.0`
+- `@magic-ext/passkey@1.9.0`
+- `@magic-ext/react-native-bare-oauth@30.15.0`
+- `@magic-ext/react-native-expo-oauth@30.15.0`
+- `@magic-ext/siwe@3.14.0`
+- `@magic-ext/smart-account@1.9.0`
+- `@magic-ext/solana@30.14.0`
+- `@magic-ext/wallet-kit@0.19.0`
+- `@magic-ext/webauthn@27.14.0`
+- `@magic-sdk/provider@33.15.0`
+- `@magic-sdk/react-native-bare@34.14.0`
+- `@magic-sdk/react-native-expo@34.14.0`
+- `@magic-sdk/types@27.15.0`
+- `magic-sdk@33.15.0`
+
+---
+
 # (Tue Sep 01 2026)
 
 #### 🚀 Enhancement

@@ -1,0 +1,33 @@
+name: Release validation
+on:
+  pull_request:
+    branches: [master]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Check committed release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: 'yarn'
+      - run: yarn install --immutable
+      - name: Test release safeguards
+        run: yarn test:release
+      - name: Validate versions, dependencies, and changelog
+        env:
+          BASE_REF: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
+          SKIP_RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'skip-release') }}
+          ALLOW_NO_RELEASE: ${{ github.event_name == 'merge_group' }}
+        run: node scripts/release/release.mjs plan

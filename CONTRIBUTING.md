@@ -54,12 +54,29 @@ To ensure ESLint is able to properly lint source files in your VS Code developme
 ## Opening a Pull Request
 
 1. Open a pull request from your fork/branch to the upstream `master` branch of _this_ repository.
-2. Add a label for the [semver](https://semver.org/) update corresponding to your changes: `patch`, `minor`, or `major`.
-3. A maintainer will review your code changes and offer feedback or suggestions if necessary. Once your changes are approved, a maintainer will merge the pull request for you and publish a release.
+2. Add one [semver](https://semver.org/) label: `patch`, `minor`, or `major`. Use `skip-release` for changes that do not need a package release. Labels describe the intended release type; stable and canary releases both use the versions committed in the PR.
+3. For a package release, include the version updates and changelog described below in the same PR as your code changes. To merge package changes without publishing, use `skip-release` and leave public package versions unchanged.
+4. A maintainer reviews and merges the PR. The existing `production` environment approval gates npm publishing after merge.
 
 ## Cutting a release
 
-We use [`auto`](https://github.com/intuit/auto) as our continuous delivery tool. Cutting a release is just a matter of merging to `master`. For pre-releases, you can create a `next` branch as the base for your experimental/W.I.P. feature. Please familiarize yourself with the [documentation for `auto`](https://intuit.github.io/auto/docs) if you are in a position to cut a release.
+To defer publishing, add the **`skip-release`** label and leave public package versions unchanged. You do not need to run `yarn release:prepare` or add release notes for that PR. Validation and tests still run, but no canary or stable packages are published. Applying or removing the label reruns release validation and the canary workflow. Other label changes do not restart or cancel canary publication. If you already prepared a release, revert its version bumps and associated dependency/lockfile changes before using `skip-release`.
+
+Unchanged package versions also tell the merge queue and post-merge workflow to skip publication, without relying on a PR label being present in a push event. Skipped code remains on `master` and can ship in a later release. If a merge-queue batch includes a versioned release, its combined changes must satisfy the normal release checks; otherwise merge the skipped PR separately and update the release PR.
+
+Stable releases use a single PR containing code, package versions, internal dependency ranges, `yarn.lock`, and release notes. Using Node 22 or later, run from the repository root:
+
+```sh
+yarn release:prepare minor # or patch / major
+```
+
+This uses Lerna's existing independent versioning to bump changed workspaces and their dependents, then updates internal dependencies and the lockfile. It does not commit, tag, push, or publish. Add a new section to the root `CHANGELOG.md` describing the changes and listing every `package-name@version` printed by the command. Commit those changes in your feature PR.
+
+The release validation check requires increasing stable versions, matching dependency ranges, and changelog entries. It also checks that the versions are available on npm. If another release merges first, update your branch and resolve the versions, dependency ranges, lockfile, and changelog against the new base before merging. Documentation-only and workflow-only PRs can omit version changes and will not publish.
+
+After merge, the publish workflow builds the committed versions, waits for the existing `production` environment approval, publishes unpublished versions with Lerna's `from-package` mode, and creates annotated package tags at the source commit through the GitHub API. Annotated tags are required for Lerna to detect the last release. It then creates a GitHub Release for each package, linking to the committed changelog. It never creates a release commit or pushes to `master`. The PR/merge-queue canary workflow appends a unique `-canary.<PR-or-merge>.<run>.<attempt>` suffix to the committed release versions before building. It publishes those builds and matching manifests under npm's `canary` tag, without another semver bump. Only packages in the release plan are published, with matching canary dependency versions. The workflow updates its canary installation instructions in the PR description after publishing. Finish or retry the pending release before merging another release PR; GitHub Actions retains only one pending publish job in the concurrency group.
+
+If publishing, tagging, or GitHub Release creation fails partway through, rerun the failed workflow on the same commit. Already-published versions are accepted only when their npm `gitHead` matches that commit; existing tags must also resolve to it. Existing stable GitHub Release entries are kept, and retries create only missing entries. A retry refuses to replace a newer npm `latest` version. Tag conflicts and versions published from another commit require investigation rather than overwriting them.
 
 ---
 
