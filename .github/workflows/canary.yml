@@ -68,7 +68,7 @@ jobs:
           node-version: 22
           cache: yarn
       - run: yarn install --immutable
-      - uses: ./.github/actions/build
+      - run: yarn build
       - run: yarn test:build
       - run: yarn test
       - name: Upload tested SDK bundles
