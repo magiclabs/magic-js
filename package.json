@@ -35,7 +35,6 @@
     "@types/whatwg-url": "^6.4.0",
     "@typescript-eslint/eslint-plugin": "^8.29.1",
     "@typescript-eslint/parser": "^8.29.1",
-    "auto": "^11.3.6",
     "babel-jest": "^29.7.0",
     "brotli-size": "^4.0.0",
     "chalk": "~4.1.2",
@@ -86,14 +85,5 @@
   },
   "repository": "magiclabs/magic-js",
   "author": "Magic Labs <team@magic.link>",
-  "auto": {
-    "plugins": [
-      "npm",
-      "released"
-    ]
-  },
-  "packageManager": "yarn@3.6.0",
-  "resolutions": {
-    "@auto-it/core@11.3.6": "patch:@auto-it/core@npm%3A11.3.6#./.yarn/patches/@auto-it-core-npm-11.3.6-910c2457d7.patch"
-  }
+  "packageManager": "yarn@3.6.0"
 }
