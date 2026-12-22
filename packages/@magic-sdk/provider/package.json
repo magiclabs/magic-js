@@ -28,8 +28,7 @@
   },
   "devDependencies": {
     "@babel/plugin-transform-modules-commonjs": "^7.9.6",
-    "localforage": "^1.7.4",
-    "tslib": "^2.3.1"
+    "localforage": "^1.7.4"
   },
   "dependencies": {
     "@magic-sdk/types": "^27.13.0",

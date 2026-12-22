@@ -17,7 +17,6 @@
   "module": "./dist/es/index.js",
   "types": "./dist/types/index.d.ts",
   "dependencies": {
-    "@aveq-research/localforage-asyncstorage-driver": "^3.0.1",
     "@magic-sdk/provider": "^33.13.0",
     "@magic-sdk/types": "^27.13.0",
     "@react-native-async-storage/async-storage": "^1.15.5",
@@ -27,7 +26,6 @@
     "lodash": "^4.17.19",
     "process": "~0.11.10",
     "react-native-event-listeners": "^1.0.7",
-    "tslib": "^2.0.3",
     "whatwg-url": "~8.1.0"
   },
   "devDependencies": {
