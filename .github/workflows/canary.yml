@@ -69,6 +69,7 @@ jobs:
           cache: yarn
       - run: yarn install --immutable
       - uses: ./.github/actions/build
+      - run: yarn test:build
       - run: yarn test
       - name: Upload tested SDK bundles
         if: steps.author.outputs.allowed == 'true'

@@ -69,7 +69,8 @@ jobs:
           yarn auto changelog --message 'Update changelogs [skip-release]'
           yarn lerna version "$bump" --no-push --no-commit-hooks --yes --message 'Sync SDK versions [skip-release]'
           test -n "$(git tag --points-at HEAD)"
-          yarn build
+          NX_SKIP_NX_CACHE=true yarn build
+          yarn test:build
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
