@@ -24,12 +24,10 @@
   },
   "externals": {
     "include": [
-      "@magic-sdk/provider",
-      "@magic-sdk/types"
+      "@magic-sdk/provider"
     ]
   },
   "devDependencies": {
-    "@magic-sdk/provider": "^33.13.0",
-    "@magic-sdk/types": "^27.13.0"
+    "@magic-sdk/provider": "^33.13.0"
   }
 }

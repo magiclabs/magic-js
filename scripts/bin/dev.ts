@@ -1,51 +1,45 @@
-#!/usr/bin/env ts-node-script
-
 import execa from 'execa';
-import chalk from 'chalk';
-import { runAsyncProcess } from '../utils/run-async-process';
-import { handleError } from '../utils/handle-script-error';
-import { printSeparator } from '../utils/print-separator';
-import { getPackages, printPackages, promptForPackage } from '../utils/workspace-helpers';
+import { resolve } from 'node:path';
+import { buildWorkspaces } from '../utils/build-workspaces';
 import { printEnvironment } from '../utils/environment';
-
-async function buildDeps(PKG: string) {
-  printSeparator('Building Dependencies');
-
-  await execa('yarn', ['wsrun', '-r', '--stages', `${process.env.INIT_CWD}/scripts/bin/wsrun/build-package.ts`], {
-    stdio: 'inherit',
-    env: { PKG },
-  }).catch(handleError('Failed to build dependencies.'));
-}
-
-async function startDevServer(PKG: string) {
-  printSeparator(chalk`Starting Dev Server for {rgb(0,255,255) ${PKG}}`);
-
-  await execa('yarn', ['wsrun', '--serial', `${process.env.INIT_CWD}/scripts/bin/wsrun/build-package.ts`], {
-    stdio: 'inherit',
-    env: { PKG, DEV_SERVER: 'true' },
-  })
-    .then(() => console.log())
-    .catch(handleError('Failed to build dependencies.'));
-}
+import { handleError } from '../utils/handle-script-error';
+import { runAsyncProcess } from '../utils/run-async-process';
+import { getAllWorkspaces, promptForPackage } from '../utils/workspace-helpers';
 
 async function main() {
-  const PKG = await promptForPackage({ allowAll: false });
-  const { packages, dependencies } = await getPackages(PKG);
+  const selection = await promptForPackage({ allowAll: false });
+  const names = selection.split(',');
+  const all = await getAllWorkspaces();
+  const selected = all.filter(ws => names.includes('*') || names.includes(ws.name));
+  if (!selected.length) throw new Error(`No workspace matching ${selection}`);
 
-  if (dependencies.length) {
-    console.log(`\nFound ${dependencies.length} dependencies to build:`);
-    printPackages(packages);
+  // Nx builds prerequisites transitively so declarations exist before watch starts.
+  printEnvironment();
+  const required = new Set(selected.flatMap(ws => ws.workspaceDependencies));
+  const dependencies = all.filter(ws => required.has(ws.location)).map(ws => ws.name);
+  if (dependencies.length) await buildWorkspaces(dependencies);
 
-    console.log(`\nBuilding with the following environment:`);
-    printEnvironment();
-
-    await buildDeps(dependencies.join(','));
-  } else {
-    console.log(`\nBuilding with the following environment:`);
-    printEnvironment();
-  }
-
-  await Promise.all([PKG, ...dependencies].map((pkg) => startDevServer(pkg)));
+  // Yarn follows dependencies once per workspace. Long-lived watchers need one slot each.
+  const from = selected.flatMap(ws => ['--from', ws.name]);
+  const script = resolve('scripts/bin/wsrun/build-package.ts');
+  // Signal the entire Yarn process group, including the custom wallet build.
+  const detached = process.platform !== 'win32';
+  const watch = execa(
+    'yarn',
+    ['workspaces', 'foreach', '-Rpiv', '-j', String(all.length), ...from, 'exec', 'node', '--import', 'tsx', script],
+    { detached, stdio: 'inherit', env: { DEV_SERVER: 'true' } },
+  );
+  let stopping = false;
+  const stop = () => {
+    stopping = true;
+    if (detached && watch.pid) process.kill(-watch.pid, 'SIGTERM');
+    else watch.kill();
+  };
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+  await watch.catch(error => {
+    if (!stopping) throw error;
+  });
 }
 
-runAsyncProcess(main);
+runAsyncProcess(() => main().catch(handleError('Failed to watch SDK workspaces.')));

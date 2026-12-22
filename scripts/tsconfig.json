@@ -7,5 +7,5 @@
     "composite": false,
   },
   "include": ["**/*.ts", "**/*.tsx"],
-  "exclude": ["scaffold/template/**/*.ts", "scaffold/template/**/*.tsx"],
+  "exclude": ["bin/scaffold/template"],
 }

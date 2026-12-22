@@ -28,6 +28,8 @@ jobs:
       - run: yarn install --immutable
       - name: Audit direct production dependencies across all workspaces
         run: yarn npm audit --all --environment production
+      - name: Audit Wallet Kit including libraries bundled from devDependencies
+        run: yarn workspace @magic-ext/wallet-kit npm audit
       - run: yarn lint
 
   test:
@@ -68,7 +70,8 @@ jobs:
           node-version: 22
           cache: yarn
       - run: yarn install --immutable
-      - uses: ./.github/actions/build
+      - run: yarn build
+      - run: yarn test:build
       - run: yarn test
       - name: Upload tested SDK bundles
         if: steps.author.outputs.allowed == 'true'
