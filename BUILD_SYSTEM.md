@@ -10,6 +10,12 @@ This monorepo implements a custom build system using a combination of tools:
 
 These tools work together based upon strong opinions around repo organization and architecture. Read on to learn about these ground rules and how they are managed.
 
+## Incremental builds in CI
+
+The [build action](.github/actions/build/action.yml) saves a cache of compiled workspaces only on pushes to `master`. Pull requests and merge groups can reuse those outputs. Each package key includes its Git tree, its transitive Yarn workspace dependencies, the toolchain, shared build files, and the versions injected by esbuild. A change to a workspace rebuilds it and its dependents. A change to shared build inputs invalidates every workspace.
+
+Missing or damaged outputs are rebuilt before tests run. The resulting `dist` folders cover all workspaces, including unchanged packages. Production publishing and local `yarn build` still use a clean build. When introducing new shared build inputs, update the [cache key](.github/actions/build/build.mjs) as well.
+
 ## Understanding Generated Files (`packages/**/dist`)
 
 ESBuild works in tandem with `tsc` (TypeScript) to generate production-ready code bundles that are published to NPM, along with TypeScript definition files to support strongly-typed integrations with Magic JS packages.

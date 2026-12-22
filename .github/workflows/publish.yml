@@ -1,106 +1,120 @@
 name: Publish
 on:
   push:
-    branches:
-      - 'master'
+    branches: [master]
+
+# Wait before production approval. Keep pending merges instead of replacing them.
+concurrency:
+  group: sdk-production-release
+  queue: max
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    name: Build
-    permissions:
-      contents: read
-      pull-requests: read
-    if: "!contains(github.event.head_commit.message, 'skip-release')"
-    outputs:
-      version_bumped: ${{ steps.version-check.outputs.version_bumped }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          fetch-tags: true
-
-      - name: Setup node
-        uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: 'yarn'
-
-      - name: Install dependencies
-        run: |
-          yarn -v
-          yarn install --immutable
-
-      - name: Apply semver updates (if any)
-        id: version-check
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          AUTO_VERSION=$(yarn auto version)
-          EXIT_CODE=$?
-          if [[ $EXIT_CODE -eq 0 && -n "$AUTO_VERSION" ]]; then
-            echo "Auto Version: $AUTO_VERSION"
-            echo "version_bumped=true" >> $GITHUB_OUTPUT
-            if [[ $AUTO_VERSION ]]; then
-              yarn lerna version "$AUTO_VERSION" --no-git-tag-version --no-push --yes
-            fi
-          elif [[ $EXIT_CODE -eq 0 ]]; then
-            echo "No version bump needed, terminating workflow."
-            exit 0
-          else
-            echo "Unable to bump version successfully." && exit 1
-          fi
-
-      - name: Build
-        run: yarn build
-
-      - name: Upload Build Results
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-output
-          path: |
-            packages/@magic-ext/*/dist
-            packages/@magic-sdk/*/dist
-            packages/*/dist
-          overwrite: true
-
   publish:
+    if: "!contains(github.event.head_commit.message, 'skip-release')"
     runs-on: ubuntu-latest
-    name: Publish
+    environment: production
     permissions:
       contents: write
       pull-requests: write
       issues: write
       id-token: write
-    needs: build
-    if: needs.build.outputs.version_bumped == 'true'
-    environment: production
+    env:
+      RELEASE_BRANCH: release/sdk-versions
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
-          fetch-tags: true
+          persist-credentials: false
 
-      - name: Setup node
-        uses: actions/setup-node@v6
+      - name: Apply this merge to the last published versions
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view --json tagName --jq .tagName)
+          last=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+          if git merge-base --is-ancestor "$GITHUB_SHA" "$last"; then
+            echo "This commit was already released."
+            exit 0
+          fi
+
+          # Keep the release tag on the first-parent history for Lerna, even
+          # when the bookkeeping PR is still open or was squash-merged.
+          git config user.name 'Magic Labs'
+          git config user.email 'team@magic.link'
+          git switch -c "$RELEASE_BRANCH" "$last"
+          git merge --ff -m 'Merge SDK source [skip ci]' "$GITHUB_SHA"
+          # Only version metadata can differ from the approved source tree.
+          git diff --exit-code "$GITHUB_SHA" -- . ':(exclude)CHANGELOG.md' ':(exclude)yarn.lock' \
+            ':(exclude)packages/**/package.json' ':(exclude)packages/**/CHANGELOG.md'
+          echo "pending=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: steps.source.outputs.pending
         with:
           node-version: 22
-          cache: 'yarn'
+          # During migration, only legacy environments need a token-based npmrc.
+          registry-url: ${{ vars.NPM_TRUSTED_PUBLISHING != 'true' && 'https://registry.npmjs.org' || '' }}
+          cache: yarn
 
-      - name: Install dependencies
-        run: |
-          yarn -v
-          yarn install --immutable
-
-      - name: Download Build Results
-        uses: actions/download-artifact@v4
-        with:
-          name: build-output
-          path: packages
-
-      - name: Create Release
-        run: yarn auto shipit
+      - name: Prepare versions and build once
+        if: steps.source.outputs.pending
+        id: prepare
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          yarn install --immutable
+          bump=$(yarn auto version)
+          if [[ -z "$bump" ]]; then exit 0; fi
+          yarn auto changelog --message 'Update changelogs [skip-release]'
+          yarn lerna version "$bump" --no-push --no-commit-hooks --yes --message 'Sync SDK versions [skip-release]'
+          test -n "$(git tag --points-at HEAD)"
+          yarn build
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        if: steps.prepare.outputs.ready
+        id: app
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Open or update the bookkeeping PR
+        if: steps.prepare.outputs.ready
+        id: pr
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          gh auth setup-git
+          git push origin "HEAD:refs/heads/$RELEASE_BRANCH"
+          url=$(gh pr list --base master --head "$RELEASE_BRANCH" --json url,isCrossRepository \
+            --jq 'map(select(.isCrossRepository == false))[0].url // empty')
+          if [[ -z "$url" ]]; then
+            url=$(gh pr create --base master --head "$RELEASE_BRANCH" --draft \
+              --title 'Sync SDK versions [skip-release]' \
+              --body 'Cumulative published versions and changelogs. Keep [skip-release] in the merge title.')
+          elif [[ $(gh pr view "$url" --json isDraft --jq .isDraft) == false ]]; then
+            gh pr ready "$url" --undo
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Publish packages
+        if: steps.pr.outputs.url
+        env:
+          NODE_AUTH_TOKEN: ${{ vars.NPM_TRUSTED_PUBLISHING != 'true' && secrets.NPM_TOKEN || '' }}
           NPM_CONFIG_PROVENANCE: true
+        run: yarn lerna publish from-package --yes --no-verify-access
+
+      - name: Publish tags and release notes, then request review
+        if: steps.pr.outputs.url
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_URL: ${{ steps.pr.outputs.url }}
+        run: |
+          git push --atomic --follow-tags origin "HEAD:refs/heads/$RELEASE_BRANCH"
+          GH_TOKEN="$GITHUB_TOKEN" yarn auto release
+          gh pr ready "$PR_URL"
