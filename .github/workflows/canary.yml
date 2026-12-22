@@ -1,82 +1,98 @@
-name: Canary
+# Keep the publisher in this file: npm binds its OIDC trust to canary.yml.
+name: Tests and canary
 on:
+  push:
+    branches: [master]
   pull_request:
-    branches:
-      - "master"
   merge_group:
     types: [checks_requested]
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    name: Build
-    if: >-
-      !startsWith(github.head_ref, 'release/sdk-') &&
-      !contains(github.event.merge_group.head_commit.message, 'skip-release')
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          fetch-tags: true
+permissions:
+  contents: read
 
-      - name: Setup node
-        uses: actions/setup-node@v6
+jobs:
+  lint:
+    name: Run linter and package audit
+    runs-on: ubuntu-latest
+    concurrency:
+      group: lint-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
-          cache: "yarn"
+          cache: yarn
+      - run: yarn install --immutable
+      - name: Audit direct production dependencies across all workspaces
+        run: yarn npm audit --all --environment production
+      - run: yarn lint
 
-      - name: Install dependencies
-        run: |
-          yarn -v
-          yarn install --immutable
-
-      - name: Build
-        run: yarn build
-
-      - name: Upload Build Results
-        uses: actions/upload-artifact@v4
+  test:
+    name: Run tests
+    runs-on: ubuntu-latest
+    concurrency:
+      group: tests-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          name: build-output
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: yarn
+      - run: yarn install --immutable
+      - uses: ./.github/actions/build
+      - run: yarn test
+      - name: Upload tested SDK bundles
+        if: github.event_name == 'pull_request' && github.base_ref == 'master' && !startsWith(github.head_ref, 'release/sdk-')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdk-${{ github.sha }}
           path: |
             packages/@magic-ext/*/dist
             packages/@magic-sdk/*/dist
-            packages/*/dist
+            packages/magic-sdk/dist
+          if-no-files-found: error
           overwrite: true
 
   create_canary:
-    runs-on: ubuntu-latest
     name: Canary
+    needs: [test, lint]
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.base_ref == 'master' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.type == 'User' &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) &&
+      !startsWith(github.head_ref, 'release/sdk-')
+    runs-on: ubuntu-latest
+    environment: canary
     permissions:
       contents: read
       pull-requests: write
       id-token: write
-    needs: build
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
-          fetch-tags: true
-
-      - name: Setup node
-        uses: actions/setup-node@v6
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
-          cache: "yarn"
-
-      - name: Install dependencies
-        run: |
-          yarn -v
-          yarn install --immutable
-
-      - name: Download Build Results
-        uses: actions/download-artifact@v4
+          registry-url: ${{ vars.NPM_TRUSTED_PUBLISHING != 'true' && 'https://registry.npmjs.org' || '' }}
+          cache: yarn
+      - run: yarn install --immutable
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: build-output
+          name: sdk-${{ github.sha }}
           path: packages
-
-      - name: Create Canary Release
+      - name: Create canary release
         run: yarn auto canary
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          NODE_AUTH_TOKEN: ${{ vars.NPM_TRUSTED_PUBLISHING != 'true' && secrets.NPM_TOKEN || '' }}
           NPM_CONFIG_PROVENANCE: true
