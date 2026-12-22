@@ -1,4 +1,8 @@
 {
   "version": "independent",
-  "command": {}
+  "command": {
+    "version": {
+      "npmClient": "yarn"
+    }
+  }
 }

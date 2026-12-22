@@ -13,7 +13,7 @@ jobs:
       pull-requests: read
     if: "!contains(github.event.head_commit.message, 'skip-release')"
     outputs:
-      version_bumped: ${{ steps.version-check.outputs.version_bumped }}
+      bump: ${{ steps.version-check.outputs.bump }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -36,19 +36,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          AUTO_VERSION=$(yarn auto version)
-          EXIT_CODE=$?
-          if [[ $EXIT_CODE -eq 0 && -n "$AUTO_VERSION" ]]; then
-            echo "Auto Version: $AUTO_VERSION"
-            echo "version_bumped=true" >> $GITHUB_OUTPUT
-            if [[ $AUTO_VERSION ]]; then
-              yarn lerna version "$AUTO_VERSION" --no-git-tag-version --no-push --yes
-            fi
-          elif [[ $EXIT_CODE -eq 0 ]]; then
-            echo "No version bump needed, terminating workflow."
-            exit 0
-          else
-            echo "Unable to bump version successfully." && exit 1
+          bump=$(yarn auto version)
+          if [[ -n "$bump" ]]; then
+            yarn lerna version "$bump" --no-git-tag-version --no-push --yes
+            echo "bump=$bump" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build
@@ -73,11 +64,24 @@ jobs:
       issues: write
       id-token: write
     needs: build
-    if: needs.build.outputs.version_bumped == 'true'
+    if: needs.build.outputs.bump != ''
+    concurrency: sdk-production-release
     environment: production
     steps:
+      # Install a dedicated App on magic-js with Contents and Pull requests write.
+      # Its PRs trigger required CI without a branch protection exception.
+      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        id: app
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - uses: actions/checkout@v6
         with:
+          token: ${{ steps.app.outputs.token }}
           fetch-depth: 0
           fetch-tags: true
 
@@ -85,6 +89,7 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 22
+          registry-url: https://registry.npmjs.org
           cache: 'yarn'
 
       - name: Install dependencies
@@ -98,9 +103,34 @@ jobs:
           name: build-output
           path: packages
 
-      - name: Create Release
-        run: yarn auto shipit
+      - name: Prepare release and open draft PR
+        id: release
+        env:
+          BUMP: ${{ needs.build.outputs.bump }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/bin/release-pr.sh
+
+      - name: Publish packages
+        run: yarn lerna publish from-package --yes --no-verify-access
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: true
+
+      - name: Publish tags and GitHub releases
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_CONFIG_PROVENANCE: true
+        run: |
+          refs=()
+          while read -r tag; do
+            refs+=("refs/tags/$tag")
+          done < <(git tag --points-at HEAD)
+          test "${#refs[@]}" -gt 0
+          git push --atomic origin "${refs[@]}"
+          yarn auto release
+
+      - name: Request review
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR_URL: ${{ steps.release.outputs.url }}
+        run: gh pr ready "$PR_URL"

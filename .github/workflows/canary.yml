@@ -10,7 +10,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     name: Build
-    if: "!contains(github.event.head_commit.message, 'skip-release')"
+    if: >-
+      !startsWith(github.head_ref, 'release/sdk-') &&
+      !contains(github.event.merge_group.head_commit.message, 'skip-release')
     steps:
       - uses: actions/checkout@v6
         with:
