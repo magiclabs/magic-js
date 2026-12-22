@@ -33,6 +33,7 @@ jobs:
         env:
           BASE_REF: ${{ github.event.before }}
           ALLOW_PUBLISHED_RETRY: 'true'
+          ALLOW_NO_RELEASE: 'true'
         run: node scripts/release/release.mjs plan
 
       - name: Build committed versions

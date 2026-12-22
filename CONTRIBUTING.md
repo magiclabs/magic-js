@@ -55,10 +55,14 @@ To ensure ESLint is able to properly lint source files in your VS Code developme
 
 1. Open a pull request from your fork/branch to the upstream `master` branch of _this_ repository.
 2. Add one [semver](https://semver.org/) label: `patch`, `minor`, or `major`. Use `skip-release` for changes that do not need a package release. Labels describe the intended release type; stable and canary releases both use the versions committed in the PR.
-3. For a package release, include the version updates and changelog described below in the same PR as your code changes.
+3. For a package release, include the version updates and changelog described below in the same PR as your code changes. To merge package changes without publishing, use `skip-release` and leave public package versions unchanged.
 4. A maintainer reviews and merges the PR. The existing `production` environment approval gates npm publishing after merge.
 
 ## Cutting a release
+
+To defer publishing, add the **`skip-release`** label and leave public package versions unchanged. You do not need to run `yarn release:prepare` or add release notes for that PR. Validation and tests still run, but no canary or stable packages are published. Applying or removing the label reruns release validation and the canary workflow. If you already prepared a release, revert its version bumps and associated dependency/lockfile changes before using `skip-release`.
+
+Unchanged package versions also tell the merge queue and post-merge workflow to skip publication, without relying on a PR label being present in a push event. Skipped code remains on `master` and can ship in a later release. If a merge-queue batch includes a versioned release, its combined changes must satisfy the normal release checks; otherwise merge the skipped PR separately and update the release PR.
 
 Stable releases use a single PR containing code, package versions, internal dependency ranges, `yarn.lock`, and release notes. Using Node 22 or later, run from the repository root:
 

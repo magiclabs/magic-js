@@ -30,6 +30,65 @@ test('requires a version bump for source or manifest changes', () => {
   }
 });
 
+test('skip-release permits package code and dependency changes without versions or release notes', () => {
+  const unchanged = Object.fromEntries(packages.map(pkg => [pkg.path, pkg]));
+  for (const path of ['packages/magic-sdk/src/index.ts', packages[0].path]) {
+    assert.deepEqual(createPlan(packages, unchanged, [path], '', sha, { skipRelease: true }), { sha, packages: [] });
+  }
+});
+
+test('skip-release rejects version changes that could trigger publication after merging', () => {
+  assert.throws(
+    () => createPlan(packages, previous, files, notes, sha, { skipRelease: true }),
+    /leave public package versions unchanged/,
+  );
+  const addedPackage = { ...previous };
+  delete addedPackage[packages[0].path];
+  assert.throws(
+    () => createPlan(packages, addedPackage, files, notes, sha, { skipRelease: true }),
+    /leave public package versions unchanged/,
+  );
+});
+
+test('removing skip-release restores the version requirement for the same source changes', () => {
+  const unchanged = Object.fromEntries(packages.map(pkg => [pkg.path, pkg]));
+  const sourceFiles = ['packages/magic-sdk/src/index.ts'];
+  assert.deepEqual(createPlan(packages, unchanged, sourceFiles, '', sha, { skipRelease: true }), { sha, packages: [] });
+  assert.throws(
+    () => createPlan(packages, unchanged, sourceFiles, '', sha, { skipRelease: false }),
+    /apply skip-release/,
+  );
+});
+
+test('merge queues and master pushes skip unversioned changes without needing PR labels', () => {
+  const unchanged = Object.fromEntries(packages.map(pkg => [pkg.path, pkg]));
+  assert.deepEqual(
+    createPlan(packages, unchanged, ['packages/magic-sdk/src/index.ts'], '', sha, { allowNoRelease: true }),
+    { sha, packages: [] },
+  );
+  assert.deepEqual(createPlan(packages, previous, files, notes, sha, { allowNoRelease: true }), plan);
+});
+
+test('a combined release still requires versions for every changed package', () => {
+  const partial = { ...previous, [packages[0].path]: packages[0] };
+  assert.throws(
+    () =>
+      createPlan(packages, partial, ['packages/@magic-sdk/provider/src/index.ts', 'CHANGELOG.md'], notes, sha, {
+        allowNoRelease: true,
+      }),
+    /committed release versions/,
+  );
+});
+
+test('a later versioned release can publish changes previously deferred with skip-release', () => {
+  const deferred = Object.values(previous);
+  assert.deepEqual(
+    createPlan(deferred, previous, ['packages/magic-sdk/src/index.ts'], '', sha, { skipRelease: true }),
+    { sha, packages: [] },
+  );
+  assert.deepEqual(createPlan(packages, previous, files, notes, sha), plan);
+});
+
 test('preserves independent versioning while requiring changelog entries', () => {
   const partial = { ...previous, [packages[0].path]: packages[0] };
   assert.deepEqual(createPlan(packages, partial, [packages[1].path, 'CHANGELOG.md'], notes, sha), {

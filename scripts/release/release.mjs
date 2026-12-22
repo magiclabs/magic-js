@@ -20,15 +20,33 @@ export function readPackages() {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export function createPlan(packages, previous, changedFiles, changelog, sha) {
+export function createPlan(
+  packages,
+  previous,
+  changedFiles,
+  changelog,
+  sha,
+  { skipRelease = false, allowNoRelease = false } = {},
+) {
   const changed = packages.filter(pkg => previous[pkg.path]?.version !== pkg.version);
+  if (skipRelease) {
+    if (changed.length) {
+      throw new Error(
+        'skip-release PRs must leave public package versions unchanged. Remove the version bumps or the skip-release label.',
+      );
+    }
+    return { sha, packages: [] };
+  }
+  // PRs validate the skip-release label. After merging (including merge queues),
+  // unchanged versions are the durable signal that nothing should be published.
+  if (allowNoRelease && !changed.length) return { sha, packages: [] };
   const versions = new Map(changed.map(pkg => [pkg.name, pkg.version]));
   for (const pkg of packages) {
     const directory = pkg.path.slice(0, -'package.json'.length);
     const sourceChanged = changedFiles.some(path => path.startsWith(`${directory}src/`) || path === pkg.path);
     if (sourceChanged && !versions.has(pkg.name)) {
       throw new Error(
-        `${pkg.name}: package changes need committed release versions. Run yarn release:prepare patch|minor|major.`,
+        `${pkg.name}: package changes need committed release versions. Run yarn release:prepare patch|minor|major, or apply skip-release to defer publication.`,
       );
     }
     // A dependent's bundle and manifest must both use the newly released dependency.
@@ -180,7 +198,10 @@ async function main() {
       if (exists) previous[pkg.path] = JSON.parse(git('show', `${base}:${pkg.path}`));
     }
     const files = git('diff', '--name-only', base, 'HEAD').split('\n');
-    const plan = createPlan(packages, previous, files, readFileSync('CHANGELOG.md', 'utf8'), git('rev-parse', 'HEAD'));
+    const plan = createPlan(packages, previous, files, readFileSync('CHANGELOG.md', 'utf8'), git('rev-parse', 'HEAD'), {
+      skipRelease: process.env.SKIP_RELEASE === 'true',
+      allowNoRelease: process.env.ALLOW_NO_RELEASE === 'true',
+    });
     if (plan.packages.length)
       await checkRegistry(plan, packages, { retry: process.env.ALLOW_PUBLISHED_RETRY === 'true' });
     if (process.env.GITHUB_OUTPUT) {

@@ -2,6 +2,7 @@ name: Release validation
 on:
   pull_request:
     branches: [master]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   merge_group:
     types: [checks_requested]
 
@@ -27,4 +28,6 @@ jobs:
       - name: Validate versions, dependencies, and changelog
         env:
           BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          SKIP_RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'skip-release') }}
+          ALLOW_NO_RELEASE: ${{ github.event_name == 'merge_group' }}
         run: node scripts/release/release.mjs plan
