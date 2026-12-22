@@ -44,7 +44,8 @@ jobs:
           CANARY_ID: canary.${{ github.event.pull_request.number || 'merge' }}.${{ github.run_id }}.${{ github.run_attempt }}
         run: |
           node scripts/release/canary.mjs prepare
-          yarn install
+          # Only this temporary build uses the generated canary dependency ranges.
+          yarn install --no-immutable
 
       - name: Build canary versions
         if: steps.plan.outputs.has_release == 'true'
