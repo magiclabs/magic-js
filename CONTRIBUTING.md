@@ -59,9 +59,11 @@ To ensure ESLint is able to properly lint source files in your VS Code developme
 
 ## Cutting a release
 
-After a labeled PR merges to `master`, the Publish workflow uses Auto to read the semver label and Lerna to update the packages. It builds once and opens a draft PR from `release/sdk-versions` before publishing to npm. The production environment needs `NPM_TOKEN`, a `RELEASE_APP_CLIENT_ID` variable and a `RELEASE_APP_PRIVATE_KEY` secret for a GitHub App with Contents and Pull requests write access to this repository.
+Every release-eligible merge to `master` starts a Publish run. Runs wait in the production queue for approval. Each run combines the triggering commit with the latest published versions, builds the packages and publishes to npm. The workflow updates one bookkeeping PR from `release/sdk-versions`. You can leave it open across multiple releases.
 
-Once the workflow marks the PR ready, review and merge it with the title `Sync SDK versions [skip-release]`. This records the squash commit as the baseline for the next release without publishing again. Merge it before the next SDK change. If publishing fails, check npm and the draft PR before retrying. The workflow will not overwrite a pending release.
+Review the bookkeeping PR when it is ready and keep `Sync SDK versions [skip-release]` as its merge title. Merging it updates the versions and changelogs on `master` without publishing again. If a release fails, compare the draft PR, npm and GitHub releases before retrying.
+
+The workflow uses `NPM_TOKEN`, a `RELEASE_APP_CLIENT_ID` variable and a `RELEASE_APP_PRIVATE_KEY` secret for a GitHub App with Contents and Pull requests write access to this repository.
 
 ---
 

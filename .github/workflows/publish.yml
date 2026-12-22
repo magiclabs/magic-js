@@ -3,38 +3,68 @@ on:
   push:
     branches: [master]
 
+# Wait before production approval. Keep pending merges instead of replacing them.
+concurrency:
+  group: sdk-production-release
+  queue: max
+
 jobs:
   publish:
     if: "!contains(github.event.head_commit.message, 'skip-release')"
     runs-on: ubuntu-latest
-    concurrency: sdk-production-release
     environment: production
     permissions:
       contents: write
       pull-requests: write
       issues: write
       id-token: write
+    env:
+      RELEASE_BRANCH: release/sdk-versions
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v6
+
+      - name: Apply this merge to the last published versions
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view --json tagName --jq .tagName)
+          last=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+          if git merge-base --is-ancestor "$GITHUB_SHA" "$last"; then
+            echo "This commit was already released."
+            exit 0
+          fi
+
+          # Keep the release tag on the first-parent history for Lerna, even
+          # when the bookkeeping PR is still open or was squash-merged.
+          git config user.name 'Magic Labs'
+          git config user.email 'team@magic.link'
+          git switch -c "$RELEASE_BRANCH" "$last"
+          git merge --ff -m 'Merge SDK source [skip ci]' "$GITHUB_SHA"
+          # Only version metadata can differ from the approved source tree.
+          git diff --exit-code "$GITHUB_SHA" -- . ':(exclude)CHANGELOG.md' ':(exclude)yarn.lock' \
+            ':(exclude)packages/**/package.json' ':(exclude)packages/**/CHANGELOG.md'
+          echo "pending=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: steps.source.outputs.pending
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
           cache: yarn
-      - run: yarn install --immutable
 
       - name: Prepare versions and build once
+        if: steps.source.outputs.pending
         id: prepare
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
+          yarn install --immutable
           bump=$(yarn auto version)
           if [[ -z "$bump" ]]; then exit 0; fi
-          git config user.name 'Magic Labs'
-          git config user.email 'team@magic.link'
           yarn auto changelog --message 'Update changelogs [skip-release]'
           yarn lerna version "$bump" --no-push --no-commit-hooks --yes --message 'Sync SDK versions [skip-release]'
           test -n "$(git tag --points-at HEAD)"
@@ -51,24 +81,23 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      - name: Open version PR before publishing
+      - name: Open or update the bookkeeping PR
         if: steps.prepare.outputs.ready
         id: pr
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           gh auth setup-git
-          if [[ "$(git ls-remote origin refs/heads/master | cut -f1)" != "$GITHUB_SHA" ]]; then
-            echo "::error::master has advanced. Use the latest Publish run."
-            exit 1
+          git push origin "HEAD:refs/heads/$RELEASE_BRANCH"
+          url=$(gh pr list --base master --head "$RELEASE_BRANCH" --json url,isCrossRepository \
+            --jq 'map(select(.isCrossRepository == false))[0].url // empty')
+          if [[ -z "$url" ]]; then
+            url=$(gh pr create --base master --head "$RELEASE_BRANCH" --draft \
+              --title 'Sync SDK versions [skip-release]' \
+              --body 'Cumulative published versions and changelogs. Keep [skip-release] in the merge title.')
+          elif [[ $(gh pr view "$url" --json isDraft --jq .isDraft) == false ]]; then
+            gh pr ready "$url" --undo
           fi
-          # A pending release owns this branch until GitHub deletes it on merge.
-          # Never force-push over a previous release.
-          branch=release/sdk-versions
-          git push origin "HEAD:refs/heads/$branch"
-          url=$(gh pr create --base master --head "$branch" --draft \
-            --title 'Sync SDK versions [skip-release]' \
-            --body "Versions and changelogs for $GITHUB_SHA. Keep [skip-release] in the merge title.")
           echo "url=$url" >> "$GITHUB_OUTPUT"
 
       - name: Publish packages
@@ -85,20 +114,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           PR_URL: ${{ steps.pr.outputs.url }}
         run: |
-          git push --atomic --follow-tags origin HEAD:refs/heads/release/sdk-versions
+          git push --atomic --follow-tags origin "HEAD:refs/heads/$RELEASE_BRANCH"
           GH_TOKEN="$GITHUB_TOKEN" yarn auto release
           gh pr ready "$PR_URL"
-
-  # Package tags are on the release branch. A squash merge needs its own
-  # baseline for Lerna's next change detection. This job never publishes.
-  sync:
-    if: startsWith(github.event.head_commit.message, 'Sync SDK versions [skip-release]')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v6
-      - run: |
-          tag="sdk-sync-$GITHUB_SHA"
-          git -c user.name='Magic Labs' -c user.email=team@magic.link tag -a "$tag" -m 'SDK versions merged'
-          git push origin "refs/tags/$tag"
