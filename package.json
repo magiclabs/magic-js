@@ -10,7 +10,9 @@
     "clean": "$INIT_CWD/scripts/bin/clean.ts",
     "lint": "$INIT_CWD/scripts/bin/lint.ts",
     "test": "$INIT_CWD/scripts/bin/test.ts",
-    "scaffold": "$INIT_CWD/scripts/bin/scaffold/run.tsx"
+    "scaffold": "$INIT_CWD/scripts/bin/scaffold/run.tsx",
+    "release:prepare": "node scripts/release/release.mjs prepare",
+    "test:release": "node --test scripts/release/release.test.mjs"
   },
   "devDependencies": {
     "@babel/core": "^7.26.10",
@@ -67,6 +69,7 @@
     "regenerator-runtime": "^0.14.1",
     "replace-in-file": "^6.1.0",
     "rimraf": "~3.0.2",
+    "semver": "^7.7.1",
     "ts-jest": "^29.3.0",
     "ts-node": "^10.9.2",
     "tsc-watch": "^4.2.9",

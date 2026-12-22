@@ -54,12 +54,25 @@ To ensure ESLint is able to properly lint source files in your VS Code developme
 ## Opening a Pull Request
 
 1. Open a pull request from your fork/branch to the upstream `master` branch of _this_ repository.
-2. Add a label for the [semver](https://semver.org/) update corresponding to your changes: `patch`, `minor`, or `major`.
-3. A maintainer will review your code changes and offer feedback or suggestions if necessary. Once your changes are approved, a maintainer will merge the pull request for you and publish a release.
+2. Add one [semver](https://semver.org/) label: `patch`, `minor`, or `major`. Use `skip-release` for changes that do not need a package release. Labels still control canary releases; stable releases use the versions committed in the PR.
+3. For a package release, include the version updates and changelog described below in the same PR as your code changes.
+4. A maintainer reviews and merges the PR. The existing `production` environment approval gates npm publishing after merge.
 
 ## Cutting a release
 
-We use [`auto`](https://github.com/intuit/auto) as our continuous delivery tool. Cutting a release is just a matter of merging to `master`. For pre-releases, you can create a `next` branch as the base for your experimental/W.I.P. feature. Please familiarize yourself with the [documentation for `auto`](https://intuit.github.io/auto/docs) if you are in a position to cut a release.
+Stable releases use a single PR containing code, package versions, internal dependency ranges, `yarn.lock`, and release notes. Using Node 22 or later, run from the repository root:
+
+```sh
+yarn release:prepare minor # or patch / major
+```
+
+This uses Lerna's existing independent versioning to bump changed workspaces and their dependents, then updates internal dependencies and the lockfile. It does not commit, tag, push, or publish. Add a new section to the root `CHANGELOG.md` describing the changes and listing every `package-name@version` printed by the command. Commit those changes in your feature PR.
+
+The release validation check requires increasing stable versions, matching dependency ranges, and changelog entries. It also checks that the versions are available on npm. If another release merges first, update your branch and resolve the versions, dependency ranges, lockfile, and changelog against the new base before merging. Documentation-only and workflow-only PRs can omit version changes and will not publish.
+
+After merge, the publish workflow builds the committed versions, waits for the existing `production` environment approval, publishes unpublished versions with Lerna's `from-package` mode, and creates package tags at the source commit through the GitHub API. It never creates a release commit or pushes to `master`. The PR/merge-queue canary workflow continues to use `auto canary`. Finish or retry the pending release before merging another release PR; GitHub Actions retains only one pending publish job in the concurrency group.
+
+If publishing or tagging fails partway through, rerun the failed workflow on the same commit. Already-published versions are accepted only when their npm `gitHead` matches that commit; existing tags must also resolve to it. A retry refuses to replace a newer npm `latest` version. Tag conflicts and versions published from another commit require investigation rather than overwriting them.
 
 ---
 
