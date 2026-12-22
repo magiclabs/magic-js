@@ -5,9 +5,9 @@
   "scripts": {
     "wsrun": "$INIT_CWD/scripts/bin/wsrun-wrapper.ts",
     "wsrun:all": "$INIT_CWD/scripts/bin/wsrun-wrapper.ts --all",
-    "dev": "tsx scripts/bin/dev.ts",
-    "build": "tsx scripts/bin/build.ts",
-    "test:build": "tsx --test scripts/test/*.test.ts",
+    "dev": "node --import tsx scripts/bin/dev.ts",
+    "build": "node --import tsx scripts/bin/build.ts",
+    "test:build": "node --import tsx --test scripts/test/*.test.ts",
     "clean": "$INIT_CWD/scripts/bin/clean.ts",
     "lint": "$INIT_CWD/scripts/bin/lint.ts",
     "test": "$INIT_CWD/scripts/bin/test.ts",
