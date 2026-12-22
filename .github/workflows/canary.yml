@@ -1,80 +1,106 @@
 name: Canary
 on:
   pull_request:
-    branches:
-      - "master"
+    branches: [master]
   merge_group:
     types: [checks_requested]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: canary-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
     name: Build
-    if: "!contains(github.event.head_commit.message, 'skip-release')"
+    outputs:
+      has_release: ${{ steps.plan.outputs.has_release }}
+      release_plan: ${{ steps.canary.outputs.release_plan }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
-          fetch-tags: true
-
-      - name: Setup node
-        uses: actions/setup-node@v6
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
-          cache: "yarn"
+          cache: yarn
+      - run: yarn install --immutable
 
-      - name: Install dependencies
+      - name: Check committed release versions
+        id: plan
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: node scripts/release/release.mjs plan
+
+      - name: Prepare canary versions before building
+        if: steps.plan.outputs.has_release == 'true'
+        id: canary
+        env:
+          RELEASE_PLAN: ${{ steps.plan.outputs.release_plan }}
+          CANARY_ID: canary.${{ github.event.pull_request.number || 'merge' }}.${{ github.run_id }}.${{ github.run_attempt }}
         run: |
-          yarn -v
-          yarn install --immutable
+          node scripts/release/canary.mjs prepare
+          yarn install
 
-      - name: Build
+      - name: Build canary versions
+        if: steps.plan.outputs.has_release == 'true'
         run: yarn build
 
-      - name: Upload Build Results
-        uses: actions/upload-artifact@v4
+      - name: Upload canary builds and matching manifests
+        if: steps.plan.outputs.has_release == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: build-output
+          name: canary-build
           path: |
             packages/@magic-ext/*/dist
             packages/@magic-sdk/*/dist
             packages/*/dist
-          overwrite: true
+            packages/@magic-ext/*/package.json
+            packages/@magic-sdk/*/package.json
+            packages/magic-sdk/package.json
 
   create_canary:
     runs-on: ubuntu-latest
     name: Canary
+    needs: build
+    if: >-
+      needs.build.outputs.has_release == 'true' &&
+      (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository)
     permissions:
       contents: read
       pull-requests: write
       id-token: write
-    needs: build
+    env:
+      RELEASE_PLAN: ${{ needs.build.outputs.release_plan }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          fetch-depth: 0
-          fetch-tags: true
-
-      - name: Setup node
-        uses: actions/setup-node@v6
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
-          cache: "yarn"
-
-      - name: Install dependencies
-        run: |
-          yarn -v
-          yarn install --immutable
-
-      - name: Download Build Results
-        uses: actions/download-artifact@v4
+          cache: yarn
+          registry-url: 'https://registry.npmjs.org'
+      - run: yarn install --immutable
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: build-output
+          name: canary-build
           path: packages
 
-      - name: Create Canary Release
-        run: yarn auto canary
+      - name: Publish prepared canary versions
+        run: node scripts/release/canary.mjs publish
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_CONFIG_PROVENANCE: true
+
+      - name: Update PR canary versions
+        if: github.event_name == 'pull_request'
+        run: node scripts/release/canary.mjs report
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}

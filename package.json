@@ -12,7 +12,7 @@
     "test": "$INIT_CWD/scripts/bin/test.ts",
     "scaffold": "$INIT_CWD/scripts/bin/scaffold/run.tsx",
     "release:prepare": "node scripts/release/release.mjs prepare",
-    "test:release": "node --test scripts/release/release.test.mjs"
+    "test:release": "node --test scripts/release/*.test.mjs"
   },
   "devDependencies": {
     "@babel/core": "^7.26.10",

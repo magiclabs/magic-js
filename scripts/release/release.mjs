@@ -64,8 +64,9 @@ export async function requestJson(url, options = {}, fetchImpl = fetch) {
   return response.json();
 }
 
-export async function checkRegistry(plan, packages, { retry = false, fetchImpl = fetch } = {}) {
+export async function checkRegistry(plan, packages, { retry = false, checkLatest = true, fetchImpl = fetch } = {}) {
   const planned = new Map(plan.packages.map(pkg => [pkg.name, pkg]));
+  const unpublished = [];
   if (planned.size !== plan.packages.length) throw new Error('Duplicate packages in release plan.');
   for (const pkg of packages) {
     const target = planned.get(pkg.name);
@@ -81,18 +82,22 @@ export async function checkRegistry(plan, packages, { retry = false, fetchImpl =
     if (published && (!retry || published.gitHead !== plan.sha)) {
       throw new Error(`${pkg.name}@${pkg.version} is already published from another release. Prepare a new version.`);
     }
-    const latest = await requestJson(`${url}/latest`, {}, fetchImpl);
-    if (latest && semver.gt(latest.version, pkg.version)) {
-      throw new Error(`${pkg.name}: refusing to replace newer latest ${latest.version} with ${pkg.version}.`);
+    if (!published) unpublished.push(pkg);
+    if (checkLatest) {
+      const latest = await requestJson(`${url}/latest`, {}, fetchImpl);
+      if (latest && semver.gt(latest.version, pkg.version)) {
+        throw new Error(`${pkg.name}: refusing to replace newer latest ${latest.version} with ${pkg.version}.`);
+      }
     }
   }
   for (const name of planned.keys()) {
     if (!packages.some(pkg => pkg.name === name)) throw new Error(`Unknown release package: ${name}`);
   }
+  return unpublished;
 }
 
-async function github(path, options = {}, fetchImpl = fetch) {
-  if (!process.env.GH_TOKEN) throw new Error('GH_TOKEN is required for release tags.');
+export async function github(path, options = {}, fetchImpl = fetch) {
+  if (!process.env.GH_TOKEN) throw new Error('GH_TOKEN is required for the GitHub API.');
   return requestJson(
     `https://api.github.com/repos/${repository}/${path}`,
     {
@@ -138,7 +143,7 @@ export async function createTags(plan, api = github) {
   }
 }
 
-function loadPlan() {
+export function loadPlan() {
   const plan = JSON.parse(process.env.RELEASE_PLAN || 'null');
   if (!plan || !Array.isArray(plan.packages) || plan.sha !== git('rev-parse', 'HEAD')) {
     throw new Error('Release plan must belong to the checked-out commit.');

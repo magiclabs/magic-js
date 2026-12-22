@@ -2,6 +2,7 @@
 
 - Web SDK DPoP proofs now use ES384 with P-384 keys, with migration from stored P-256 keys. See [#1144](https://github.com/magiclabs/magic-js/pull/1144).
 - Stable releases publish the versions committed in the feature PR after production approval. The workflow no longer pushes generated release commits to `master`.
+- Canary releases append a prerelease suffix to the committed versions before building, keeping package metadata, dependencies, and embedded SDK versions aligned without an extra semver bump.
 - Reconciled versions already published to npm, then prepared the next minor versions. Other public workspaces receive the coordinated version and dependency updates; this release does not add native ES384 signing.
 
 Released package versions:
