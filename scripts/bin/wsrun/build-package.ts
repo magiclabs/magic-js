@@ -18,35 +18,21 @@ function getExternalsFromPkgJson(pkgJson: any): string[] {
   return defaultExternals.filter(dep => !excludes.includes(dep));
 }
 
-function getAliasesFromPkgJson(pkgJson: any): Record<string, string> {
-  return pkgJson.esbuildAliases || {};
-}
+const pkgJson = require(`${process.cwd()}/package.json`);
+const moduleOptions = {
+  target: pkgJson.target,
+  externals: getExternalsFromPkgJson(pkgJson),
+  sourcemap: true,
+};
 
-async function cjs(watch?: AbortSignal) {
-  const pkgJson = require(`${process.cwd()}/package.json`);
-  await build({
-    watch,
-    format: 'cjs',
-    target: pkgJson.target,
-    output: pkgJson.exports?.require ?? pkgJson.main,
-    externals: getExternalsFromPkgJson(pkgJson),
-    aliases: getAliasesFromPkgJson(pkgJson),
-    sourcemap: true,
-  });
+function cjs(output?: string) {
+  return (watch?: AbortSignal) => build({ ...moduleOptions, watch, format: 'cjs', output });
 }
 
 async function esm(watch?: AbortSignal) {
-  const pkgJson = require(`${process.cwd()}/package.json`);
   const entry = pkgJson.exports?.import ?? pkgJson.exports?.['.']?.import;
   const output = pkgJson.module ?? entry;
-  const options = {
-    watch,
-    format: 'esm' as const,
-    target: pkgJson.target,
-    externals: getExternalsFromPkgJson(pkgJson),
-    aliases: getAliasesFromPkgJson(pkgJson),
-    sourcemap: true,
-  };
+  const options = { ...moduleOptions, watch, format: 'esm' as const };
 
   if (!entry || path.resolve(entry) === path.resolve(output)) {
     await build({ ...options, output });
@@ -59,8 +45,6 @@ async function esm(watch?: AbortSignal) {
 }
 
 async function cdn(watch?: AbortSignal) {
-  const pkgJson = require(`${process.cwd()}/package.json`);
-
   if (pkgJson.cdnGlobalName) {
     // For CDN targets outside of `magic-sdk` itself,
     // we assume `magic-sdk` & `@magic-sdk/provider` are external/global.
@@ -83,37 +67,7 @@ async function cdn(watch?: AbortSignal) {
   }
 }
 
-async function reactNativeBareHybridExtension(watch?: AbortSignal) {
-  const pkgJson = require(`${process.cwd()}/package.json`);
-
-  await build({
-    watch,
-    format: 'cjs',
-    target: pkgJson.target,
-    output: pkgJson['react-native-bare'],
-    externals: getExternalsFromPkgJson(pkgJson),
-    aliases: getAliasesFromPkgJson(pkgJson),
-    sourcemap: true,
-  });
-}
-
-async function reactNativeExpoHybridExtension(watch?: AbortSignal) {
-  const pkgJson = require(`${process.cwd()}/package.json`);
-
-  await build({
-    watch,
-    format: 'cjs',
-    target: pkgJson.target,
-    output: pkgJson['react-native-expo'],
-    externals: getExternalsFromPkgJson(pkgJson),
-    aliases: getAliasesFromPkgJson(pkgJson),
-    sourcemap: true,
-  });
-}
-
 async function main() {
-  const pkgJson = require(`${process.cwd()}/package.json`);
-
   // Clean only the workspace that is actually being rebuilt, never a cached dependency.
   if (!process.env.DEV_SERVER) {
     await Promise.all(['dist', 'node_modules/.temp'].map(dir => rm(dir, { recursive: true, force: true })));
@@ -128,7 +82,14 @@ async function main() {
 
   await createTemporaryTSConfigFile();
 
-  const builders = [cjs, esm, cdn, reactNativeBareHybridExtension, reactNativeExpoHybridExtension, emitTypes];
+  const builders = [
+    cjs(pkgJson.exports?.require ?? pkgJson.main),
+    esm,
+    cdn,
+    cjs(pkgJson['react-native-bare']),
+    cjs(pkgJson['react-native-expo']),
+    emitTypes,
+  ];
   if (process.env.DEV_SERVER) {
     const controller = new AbortController();
     const stop = () => controller.abort();
