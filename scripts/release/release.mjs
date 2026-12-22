@@ -11,6 +11,15 @@ function git(...args) {
   return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
+export function resolveBaseRef(base, gitImpl = git) {
+  // PR checkouts are synthetic merges. Their first parent is the base actually
+  // tested, even when the pull_request event contains an older base SHA.
+  if (base !== 'HEAD^1' && !/^[a-f0-9]{40}$/.test(base || '')) {
+    throw new Error('BASE_REF must be HEAD^1 for PR merges or a full base commit SHA.');
+  }
+  return gitImpl('rev-parse', '--verify', `${base}^{commit}`);
+}
+
 export function readPackages() {
   const root = JSON.parse(readFileSync('package.json', 'utf8'));
   return root.workspaces.packages
@@ -156,8 +165,40 @@ export async function checkTags(plan, api = github) {
 export async function createTags(plan, api = github) {
   // Preflight every tag before writing any, and never touch a branch ref.
   for (const tag of await checkTags(plan, api)) {
-    await api('git/refs', { method: 'POST', body: JSON.stringify({ ref: `refs/tags/${tag}`, sha: plan.sha }) });
+    // Lerna's change detection uses git describe without --tags, so releases
+    // need annotated tag objects rather than refs directly to commits.
+    const object = await api('git/tags', {
+      method: 'POST',
+      body: JSON.stringify({ tag, message: tag, object: plan.sha, type: 'commit' }),
+    });
+    await api('git/refs', { method: 'POST', body: JSON.stringify({ ref: `refs/tags/${tag}`, sha: object.sha }) });
     console.log(`Created ${tag}`);
+  }
+}
+
+export async function createReleases(plan, api = github) {
+  // Require verified tags so GitHub cannot implicitly create lightweight tags.
+  const missing = await checkTags(plan, api);
+  if (missing.length) throw new Error(`Create the package tags before GitHub Releases: ${missing.join(', ')}.`);
+  for (const pkg of plan.packages) {
+    const tag = `${pkg.name}@${pkg.version}`;
+    const existing = await api(`releases/tags/${encodeURIComponent(tag)}`);
+    if (existing) {
+      if (existing.draft || existing.prerelease) throw new Error(`Existing GitHub Release for ${tag} is not stable.`);
+      continue;
+    }
+    await api('releases', {
+      method: 'POST',
+      body: JSON.stringify({
+        tag_name: tag,
+        target_commitish: plan.sha,
+        name: tag,
+        body: `Release notes: [CHANGELOG.md](https://github.com/${repository}/blob/${plan.sha}/CHANGELOG.md).`,
+        draft: false,
+        prerelease: false,
+      }),
+    });
+    console.log(`Created GitHub Release ${tag}`);
   }
 }
 
@@ -188,9 +229,7 @@ async function main() {
     return;
   }
   if (command === 'plan') {
-    const base = process.env.BASE_REF;
-    if (!base || !/^[a-f0-9]{40}$/.test(base)) throw new Error('BASE_REF must be a full base commit SHA.');
-    git('cat-file', '-e', `${base}^{commit}`);
+    const base = resolveBaseRef(process.env.BASE_REF);
     const packages = readPackages();
     const previous = {};
     for (const pkg of packages) {
@@ -219,8 +258,10 @@ async function main() {
     await checkTags(plan);
   } else if (command === 'tag') {
     await createTags(plan);
+  } else if (command === 'releases') {
+    await createReleases(plan);
   } else {
-    throw new Error('Usage: release.mjs prepare|plan|verify|tag');
+    throw new Error('Usage: release.mjs prepare|plan|verify|tag|releases');
   }
 }
 

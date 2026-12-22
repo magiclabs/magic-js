@@ -27,7 +27,7 @@ jobs:
         run: yarn test:release
       - name: Validate versions, dependencies, and changelog
         env:
-          BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          BASE_REF: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
           SKIP_RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'skip-release') }}
           ALLOW_NO_RELEASE: ${{ github.event_name == 'merge_group' }}
         run: node scripts/release/release.mjs plan

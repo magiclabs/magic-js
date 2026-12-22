@@ -55,7 +55,7 @@ jobs:
     runs-on: ubuntu-latest
     name: Publish
     permissions:
-      contents: write # Package tags only. This job never writes a branch ref.
+      contents: write # Package tags and GitHub Releases; never a branch ref.
       id-token: write
     needs: build
     if: needs.build.outputs.has_release == 'true'
@@ -101,3 +101,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/release/release.mjs tag
+
+      - name: Create GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/release/release.mjs releases
