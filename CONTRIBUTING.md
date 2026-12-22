@@ -14,11 +14,11 @@ Please note we have a **code of conduct**, please follow it in all your interact
 - For features: `feature/[package_name]/[issue_number]/[descriptive_feature_name]`
 - For chores/the rest: `chore/[package_name]/[descriptive_chore_name]`
 
-4. Install & hoist dependencies with Yarn + Lerna: `yarn install`
-5. Add `./node_modules/.bin` to your system's [`PATH`](https://en.wikipedia.org/wiki/PATH_(variable)), if it's not already listed.
-6. Start building for development: `yarn build`
+4. Use Node.js 22.22.2 or later in the 22.x line, 24.15.0 or later in 24.x, or 26.x. Run `yarn install --immutable` at the repository root.
+5. Run `yarn build` to select a workspace, or `PKG='*' yarn build` to build every package.
+6. Run `PKG=magic-sdk yarn dev` to rebuild JavaScript bundles and declarations when sources change. Your application is responsible for reloading the generated files.
 
-> Note: There is no hot-reloading development script for now (which sucks, I know). Recently, the build system in Magic JS SDK changed to use a bundler as opposed to delivering TSC-transpiled files. This has complicated the matter of serving a development-specific flow. We will revisit this problem in the future.
+See [the build guide](BUILD_SYSTEM.md) for caching, generated files and package-specific behavior.
 
 ### ESLint + VS Code (Optional)
 
@@ -45,8 +45,9 @@ To ensure ESLint is able to properly lint source files in your VS Code developme
 | ---------- | ----- | ----------- |
 | `wsrun` | `PKG=$PACKAGE_TARGET yarn wsrun` | Execute arbitrary scripts via `wsrun` for the specified package, or interactively select a package if `$PKG` is omitted. |
 | `wsrun:all` | `yarn wsrun` | Execute arbitrary scripts via `wsrun` for all packages in the monorepo (same as `PKG=* yarn wsrun ...`). |
-| `dev` | `PKG=$PACKAGE_TARGET yarn dev` | Build the specified package with a hot-reloading dev server, or interactively select a package if `$PKG` is omitted. |
+| `dev` | `PKG=$PACKAGE_TARGET yarn dev` | Watch the selected SDK package and its workspace dependencies. Wallet Kit uses a separate Rollup build. |
 | `build` | `PKG=$PACKAGE_TARGET yarn build` | Build the specified package for production, or interactively select a package if `$PKG` is omitted. |
+| `test:build` | `yarn test:build` | After a full build, verify the package entrypoints and esbuild watch behavior. |
 | `clean` | `PKG=$PACKAGE_TARGET yarn clean` | Run cleaning scripts for the specified package, or interactively select a package if `$PKG` is omitted. Available flags: (`--cache`, `--test-artifacts`, `--deps`) |
 | `lint` | `PKG=$PACKAGE_TARGET yarn lint` | Run the linter for the specified package, or interactively select a package if `$PKG` is omitted. |
 | `test` | `PKG=$PACKAGE_TARGET yarn test` | Run tests for the specified package, or interactively select a package if `$PKG` is omitted. |
